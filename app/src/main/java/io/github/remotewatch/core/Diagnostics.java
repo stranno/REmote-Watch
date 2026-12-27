@@ -10,7 +10,8 @@ import java.util.Locale;
 /** Bounded, opt-out, in-memory diagnostics. Never pass device data or exception messages. */
 public final class Diagnostics {
     public static final String TAG = "REmoteWatch";
-    private static final int LIMIT = 80;
+    private static final int EVENT_LIMIT = 240;
+    private static final int SAMPLE_LIMIT = 80;
     private static final ArrayDeque<String> events = new ArrayDeque<>();
     private static final Stats wifi = new Stats(), hid = new Stats();
     private static boolean enabled = true;
@@ -30,9 +31,10 @@ public final class Diagnostics {
         if (!enabled) return;
         String line = String.format(Locale.ROOT, "%s %s%s", stage, result,
                 elapsed >= 0 ? " " + elapsed + " ms" : "");
-        if (events.size() == LIMIT) events.removeFirst();
-        events.addLast(line);
-        Log.i(TAG, line);
+        if (events.size() == EVENT_LIMIT) events.removeFirst();
+        String stamped = "+" + now() + " " + line;
+        events.addLast(stamped);
+        Log.i(TAG, stamped);
     }
     public static void failure(String stage, Exception error, long start) {
         event(stage, error.getClass().getSimpleName(), now() - start);
@@ -41,7 +43,7 @@ public final class Diagnostics {
         if (!enabled) return;
         Stats s = bluetooth ? hid : wifi;
         if (ok) {
-            if (s.times.size() == LIMIT) s.times.removeFirst();
+            if (s.times.size() == SAMPLE_LIMIT) s.times.removeFirst();
             s.times.addLast(elapsed);
         } else s.failures++;
         event((bluetooth ? "HID" : "WIFI") + " " + key.name(), ok ? "OK" : "FAIL", elapsed);
@@ -67,7 +69,7 @@ public final class Diagnostics {
         Debug.MemoryInfo mem = new Debug.MemoryInfo();
         Debug.getMemoryInfo(mem);
         StringBuilder out = new StringBuilder(String.format(Locale.ROOT,
-                "PSS %.1f MiB\nJava heap %.1f MiB used\n\nWi-Fi command (HTTP completed)\n%s\n\nBluetooth (local report accepted)\n%s\n\nRecent events\n",
+                "PSS %.1f MiB\nJava heap %.1f MiB used\n\nWi-Fi command (HTTP completed)\n%s\n\nBluetooth (local report accepted)\n%s\n\nRecent events (watch uptime ms)\n",
                 mem.getTotalPss() / 1024.0,
                 (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1048576.0,
                 wifi.summary(), hid.summary()));

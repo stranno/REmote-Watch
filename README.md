@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.1.3 — Bluetooth host discovery and reverse pairing.** Discover an awake Fire TV or enter its IP,
+**v0.1.1.4 — Extended Bluetooth and Wi-Fi diagnostics.** Discover an awake Fire TV or enter its IP,
 approve its certificate, and pair with the TV's on-screen PIN. Basic navigation
 and play/pause are supported; volume appears when advertised by the device.
 No phone companion, developer settings on the TV, ADB control, or cloud.
@@ -19,8 +19,14 @@ needed, then waits for the listener. All pairing and remote commands still
 use certificate-pinned HTTPS; commands are never replayed after ambiguous
 network errors.
 
-Use **DBG** for a bounded event history, current memory and rolling command latency
-(last, mean and p95). Diagnostics are enabled by default and can be disabled.
+Use **DBG** for the last 240 events (monotonic elapsed-realtime timestamps),
+current memory and rolling command latency (last, mean and p95, 80 samples per
+transport). Diagnostics are enabled by default and can be disabled.
+**Keep Wi-Fi active (10 min)** temporarily holds an explicit Wi-Fi network request
+while the app is in the foreground, including in Bluetooth HID mode. It is not
+persistent, releases the network on Activity stop, and expires back to the
+normal idle policy. This is a debugging aid, not a way to force Android to
+retain its wireless ADB port or keep the radio active in the background.
 ADB on the watch can export the app-only log (no addresses, PINs, tokens or device names):
 ```powershell
 adb logcat -d -v threadtime -s "REmoteWatch:I" "*:S" | Out-File -Encoding utf8 D:\remotewatch-dbg.txt
@@ -39,6 +45,22 @@ Nothing automatically pairs or removes the existing phone bond.
 The visibility prompt now records its result, local scan mode when available,
 and bond/connection state. The screen stays awake during the temporary pairing window. Bluetooth report acceptance is not a TV acknowledgement.
 Return to Fire TV preserves the existing Wi-Fi pairing.
+
+The extended HID trace correlates attempts, time to connect, connected duration,
+foreground/profile registration state, app-requested disconnects, observed ACL
+events, and incoming HID control metadata (report IDs, sizes, protocol changes
+and local API reply acceptance). Remote Bluetooth class and cached service UUID
+presence are recorded as anonymous flags. Cached service metadata can be
+incomplete; no HID report payload, MAC address or device name is logged.
+The public HID callback does not expose a remote disconnect reason. A connection
+without an app-requested disconnect is not proof of any particular cause.
+
+For additional system stack events, capture a broader log if needed:
+```powershell
+adb logcat -d -v threadtime | Select-String 'REmoteWatch|HidDevice|btif_hd|bta_hd|bt_stack|bt_btif|A2dp' | ForEach-Object { $_.Line -replace '(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b','[MAC]' } | Out-File -Encoding utf8 D:\remotewatch-bt-stack.txt
+```
+Review this system log before sharing; it can contain other identifiers or private
+information. The app-only log above is preferred first.
 
 See [roadmap, security notes and hardware test plan](docs/ROADMAP.md).
 

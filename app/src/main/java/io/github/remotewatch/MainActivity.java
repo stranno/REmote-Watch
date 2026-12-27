@@ -27,6 +27,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -60,8 +61,17 @@ public final class MainActivity extends Activity {
     private WifiSession wifi;
     private final Handler idleHandler = new Handler(Looper.getMainLooper());
     private static final long WIFI_IDLE_MS = 45_000L;
+    private static final long DEBUG_WIFI_MS = 10 * 60_000L;
+    private boolean debugWifi;
+    private long debugWifiUntil;
     private final Runnable wifiIdleRelease = () -> {
-        if (!busy && wifi != null) wifi.releaseIdle();
+        if (!busy && !debugWifi && wifi != null) wifi.releaseIdle();
+    };
+    private final Runnable debugWifiExpiry = () -> {
+        if (debugWifi) {
+            Diagnostics.event("WIFI_DEBUG", "EXPIRED", -1);
+            setDebugWifi(false);
+        }
     };
     private RemoteBackend backend;
     private HidBackend hid;
@@ -236,16 +246,63 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void requestDebugWifi() {
+        try {
+            wifi.requestDebugLease();
+        } catch (java.io.IOException error) {
+            Diagnostics.event("WIFI_DEBUG", "REQUEST_FAILED", -1);
+        }
+    }
+
+    private void setDebugWifi(boolean keep) {
+        idleHandler.removeCallbacks(debugWifiExpiry);
+        idleHandler.removeCallbacks(wifiIdleRelease);
+        debugWifi = keep;
+        if (keep) {
+            debugWifiUntil = Diagnostics.now() + DEBUG_WIFI_MS;
+            Diagnostics.event("WIFI_DEBUG", "ENABLED_10_MIN", -1);
+            requestDebugWifi();
+            idleHandler.postDelayed(debugWifiExpiry, DEBUG_WIFI_MS);
+        } else {
+            debugWifiUntil = 0;
+            Diagnostics.event("WIFI_DEBUG", "DISABLED", -1);
+            if (!busy && backend instanceof HidBackend) wifi.releaseIdle();
+            else scheduleIdleRelease();
+        }
+    }
+
+    private String debugText() {
+        long secondsLeft = debugWifi ? Math.max(0, (debugWifiUntil - Diagnostics.now() + 999) / 1000) : 0;
+        return "Wi-Fi debug lease: " + (debugWifi ? "ON (" + secondsLeft + " s left)" : "OFF")
+                + "\nWi-Fi state: " + wifi.debugState() + "\n\n" + Diagnostics.snapshot();
+    }
+
     private void showDebug() {
-        TextView log = label(Diagnostics.snapshot(), 10, Color.WHITE);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(9), dp(2), dp(9), dp(4));
+        CheckBox lease = new CheckBox(this);
+        lease.setText("Keep Wi-Fi active (10 min)");
+        lease.setTextSize(12);
+        lease.setTextColor(Color.WHITE);
+        lease.setChecked(debugWifi);
+        lease.setEnabled(Diagnostics.enabled());
+        panel.addView(lease);
+        TextView log = label(debugText(), 10, Color.WHITE);
         log.setTypeface(Typeface.MONOSPACE);
         log.setGravity(Gravity.START);
+        panel.addView(log);
+        lease.setOnCheckedChangeListener((view, checked) -> {
+            setDebugWifi(checked);
+            log.setText(debugText());
+        });
         ScrollView scroll = new ScrollView(this);
-        scroll.addView(log);
+        scroll.addView(panel);
         new AlertDialog.Builder(this).setTitle("DBG")
                 .setView(scroll)
                 .setNeutralButton(Diagnostics.enabled() ? "Disable" : "Enable", (d, w) -> {
                     boolean next = !Diagnostics.enabled();
+                    if (!next && debugWifi) setDebugWifi(false);
                     Diagnostics.enable(next);
                     getPreferences(MODE_PRIVATE).edit().putBoolean("dbg", next).apply();
                     showDebug();
@@ -287,7 +344,7 @@ public final class MainActivity extends Activity {
         endPairingWindow();
         visibilityPermissionAsked = false;
         if (hid != null) hid.close();
-        wifi.releaseIdle();
+        if (!debugWifi) wifi.releaseIdle();
         hid = new HidBackend(this, message -> runOnUiThread(() -> {
             if (hid != null && backend == hid && !isDestroyed() && !busy) setStatus(message);
         }));
@@ -718,12 +775,16 @@ public final class MainActivity extends Activity {
 
     private void scheduleIdleRelease() {
         idleHandler.removeCallbacks(wifiIdleRelease);
-        if (!busy) idleHandler.postDelayed(wifiIdleRelease, WIFI_IDLE_MS);
+        if (!busy && !debugWifi) idleHandler.postDelayed(wifiIdleRelease, WIFI_IDLE_MS);
     }
 
     @Override protected void onStart() {
         super.onStart();
         wifi.start();
+        if (debugWifi) {
+            if (Diagnostics.now() >= debugWifiUntil) setDebugWifi(false);
+            else requestDebugWifi();
+        }
         if (hid != null) hid.open();
     }
 
@@ -738,6 +799,8 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         cancelHostScan();
         idleHandler.removeCallbacks(wifiIdleRelease);
+        idleHandler.removeCallbacks(debugWifiExpiry);
+        debugWifi = false;
         wifi.stop();
         endPairingWindow();
         if (hid != null) hid.close();

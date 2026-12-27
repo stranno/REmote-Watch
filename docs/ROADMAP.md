@@ -90,6 +90,19 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - On Android 11 or older, request foreground location permission only when
   necessary for the system's Classic discovery API.
 
+## v0.1.1.4 — Diagnostic isolation
+- Correlate anonymous HID connection attempts, timing, profile and Activity state,
+  ACL events, control request metadata and local disconnect requests. No raw
+  report data or device identifiers; descriptor and reply behavior unchanged.
+- Distinguish application unregistration, local disconnect requests and observed
+  disconnects. The public API supplies no remote disconnect reason.
+- Bounded 240-event DBG history with monotonic timestamps; latency samples remain
+  bounded to 80 per transport.
+- Temporary, explicit 10-minute foreground Wi-Fi debug lease, no background
+  service or wake lock; normal network release policy restored on expiry.
+- Compare working phone HID sessions with the Xiaomi and Fire TV; obtain system
+  Bluetooth stack events if the application callbacks cannot explain rejection.
+
 ## v0.2 — Google TV / Android TV
 - Remote v2 discovery (mDNS _androidtvremote2._tcp), PIN pairing on 6467, command
   channel over TLS on 6466, protobuf framing, device identity / client certificate.

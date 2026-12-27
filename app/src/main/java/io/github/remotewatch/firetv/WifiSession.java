@@ -131,6 +131,42 @@ public final class WifiSession {
     }
 
     /**
+     * Debug-only foreground lease, requested asynchronously. Never waits for Wi-Fi
+     * on the UI thread, never binds process-wide traffic, and never polls.
+     */
+    public void requestDebugLease() throws IOException {
+        ConnectivityManager.NetworkCallback old = null;
+        try {
+            synchronized (lock) {
+                if (!foreground) throw new IOException("Remote inactive; reopen it and retry.");
+                if (request != null && unavailable) {
+                    old = request;
+                    request = null;
+                    network = null;
+                    unavailable = false;
+                    lock.notifyAll();
+                }
+                if (request == null) {
+                    beginLocked();
+                    Diagnostics.event("WIFI_DEBUG", "REQUESTED", -1);
+                } else Diagnostics.event("WIFI_DEBUG", network != null ? "ALREADY_AVAILABLE" : "ALREADY_PENDING", -1);
+            }
+        } finally {
+            unregister(old);
+        }
+    }
+
+    /** Local state only; no network addresses or polling. */
+    public String debugState() {
+        synchronized (lock) {
+            if (!foreground) return "inactive";
+            if (network != null) return "available";
+            if (unavailable) return "unavailable";
+            return request == null ? "released" : "pending";
+        }
+    }
+
+    /**
      * Return a directly routed Wi-Fi Network, waiting for acquisition if needed.
      * Each wait is bounded, including after a lost connection. No polling.
      */
