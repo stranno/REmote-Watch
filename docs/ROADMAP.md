@@ -69,6 +69,12 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Check current HID profile state on resume or via Check HID state. Do not pair
   or connect automatically on a broadcast.
 
+## v0.1.1.2 — Persistent APK signing
+- Dedicated PKCS#12 signing key for debug and release builds when configured.
+- CI verifies the expected certificate SHA-256 before uploading an installable APK.
+- Pull requests build and test without the signing key or uploadable APK.
+- One final reinstall may be required to migrate from an old ephemeral debug certificate.
+
 ## v0.2 — Google TV / Android TV
 - Remote v2 discovery (mDNS _androidtvremote2._tcp), PIN pairing on 6467, command
   channel over TLS on 6466, protobuf framing, device identity / client certificate.

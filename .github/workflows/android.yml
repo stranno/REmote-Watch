@@ -26,14 +26,66 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - name: Build and unit tests
+      # Fork PRs and other PR builds are validation only; never expose or publish a
+      # temporary debug signing key as an installable replacement.
+      - name: Build and unit tests (pull request)
+        if: github.event_name == 'pull_request'
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
-      - name: Upload debug APK
+      - name: Restore persistent signing key
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_B64: ${{ secrets.REMOTEWATCH_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.REMOTEWATCH_KEYSTORE_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.REMOTEWATCH_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASSWORD" ]]; then
+            echo "::error::Configure REMOTEWATCH_KEYSTORE_B64 and REMOTEWATCH_KEYSTORE_PASSWORD. Refusing a temporary signature."
+            exit 1
+          fi
+          if [[ ! "$EXPECTED_CERT" =~ ^[[:xdigit:]]{64}$ ]]; then
+            echo "::error::Configure REMOTEWATCH_CERT_SHA256 with the signing certificate's SHA-256 digest."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n' | base64 --decode > "$RUNNER_TEMP/remotewatch-signing.p12"
+      - name: Build persistently signed APK and unit tests
+        if: github.event_name != 'pull_request'
+        env:
+          REMOTEWATCH_KEYSTORE_PASSWORD: ${{ secrets.REMOTEWATCH_KEYSTORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export REMOTEWATCH_KEYSTORE_FILE="$RUNNER_TEMP/remotewatch-signing.p12"
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Verify APK signing certificate
+        if: github.event_name != 'pull_request'
+        env:
+          EXPECTED_CERT: ${{ vars.REMOTEWATCH_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          apksigner="$SDK/build-tools/35.0.0/apksigner"
+          report="$("$apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk)"
+          printf '%s\n' "$report"
+          actual="$(printf '%s\n' "$report" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]+)$/\1/p')"
+          if [[ "${actual,,}" != "${EXPECTED_CERT,,}" ]]; then
+            echo "::error::Signing certificate mismatch. APK will not be published."
+            exit 1
+          fi
+      - name: Upload signed debug APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: REmote-Watch-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Remove temporary private key
+        if: always() && github.event_name != 'pull_request'
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/remotewatch-signing.p12"
       - name: Telegram build notification
         if: always()
         continue-on-error: true

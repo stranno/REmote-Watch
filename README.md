@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.1.1 — Bluetooth pairing diagnostics.** Discover an awake Fire TV or enter its IP,
+**v0.1.1.2 — Persistent APK signing.** Discover an awake Fire TV or enter its IP,
 approve its certificate, and pair with the TV's on-screen PIN. Basic navigation
 and play/pause are supported; volume appears when advertised by the device.
 No phone companion, developer settings on the TV, ADB control, or cloud.
@@ -43,11 +43,51 @@ Build with JDK 17, Android SDK 36 and Gradle 8.13:
 gradle :app:testDebugUnitTest :app:assembleDebug
 ```
 
-GitHub Actions also builds and uploads the debug APK on pushes and pull requests.
-The optional repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`
-enable build-result notifications. The debug artifact is for testing: the runner's
-debug signing key may differ between runs. Configure a persistent key before
-distributing updates.
+### Persistent signing for in-place updates
+
+GitHub Actions builds and uploads the debug APK on pushes and manual runs using
+a dedicated, persistent PKCS#12 key. Pull requests build and run tests without
+access to the key and do not upload installable APKs.
+
+Before the first signed run, configure these repository Actions secrets and
+variable:
+
+- `REMOTEWATCH_KEYSTORE_B64`: Base64-encoded password-protected PKCS#12 file
+  with a private key under alias `remotewatch`.
+- `REMOTEWATCH_KEYSTORE_PASSWORD`: PKCS#12 password (also the key password).
+- Actions variable `REMOTEWATCH_CERT_SHA256`: exactly 64 hexadecimal digits
+  of the SHA-256 digest of the binary DER certificate exported from that key.
+
+Generate the key only once (JDK keytool, interactive password):
+
+```powershell
+keytool -genkeypair -storetype PKCS12 -keystore D:\REmote-Watch-signing.p12 -alias remotewatch -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=REmote Watch"
+```
+
+Upload it without committing the keystore or displaying the secret. Enter the
+same password interactively when gh prompts:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes('D:\REmote-Watch-signing.p12')) | gh secret set REMOTEWATCH_KEYSTORE_B64 --repo stranno/REmote-Watch
+gh secret set REMOTEWATCH_KEYSTORE_PASSWORD --repo stranno/REmote-Watch
+keytool -exportcert -storetype PKCS12 -keystore D:\REmote-Watch-signing.p12 -alias remotewatch -file D:\REmote-Watch-signing.cer; if ($LASTEXITCODE -eq 0) { gh variable set REMOTEWATCH_CERT_SHA256 --repo stranno/REmote-Watch --body (Get-FileHash D:\REmote-Watch-signing.cer -Algorithm SHA256).Hash }
+```
+
+Keep a secure offline backup of the private key and password. Never regenerate
+or replace the key for an app update. CI refuses to publish a build with
+missing signing credentials or a different certificate; it verifies using
+Android's apksigner. The first update from a previously installed APK signed
+with an unrelated runner-generated debug key requires uninstalling it once.
+Later APKs use the same application ID, increasing version codes and the same
+certificate, allowing in-place updates (`adb install -r app-debug.apk`).
+
+For local builds using this key, set `REMOTEWATCH_KEYSTORE_FILE` and
+`REMOTEWATCH_KEYSTORE_PASSWORD` in the build environment. Both debug and
+release use the dedicated signing key when both variables are supplied.
+Without them, local debug uses the Android SDK debug key and release is unsigned.
+
+Optional repository secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`
+continue to enable build-result notifications.
 
 Fire TV protocol reference: [Firehose Remote](https://github.com/AustrianCanvasSociety/firehose-remote)
 and [its protocol documentation](https://github.com/AustrianCanvasSociety/firehose-remote/blob/main/docs/protocol.md).
