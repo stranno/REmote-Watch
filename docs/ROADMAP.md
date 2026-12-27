@@ -59,6 +59,16 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Next: stored multi-device list, certificate-validated IP changes, optional deep
   standby Wake-on-LAN, rotary/haptics, and refined input mapping after hardware tests.
 
+## v0.1.1.1 — Bluetooth pairing diagnostics
+- Galaxy Watch7 successfully registered HID in 8 ms; the supplied trace had no host
+  connection events. The exact cause of the failed pairing is not established.
+- Track the system discoverability request result, local scan mode, anonymous bond
+  transitions, explicit connection attempts, foreground transitions and HID state.
+- Request scan permission for visibility inspection only; no active Bluetooth scan.
+- Keep the foreground screen awake for the bounded discoverability window only.
+- Check current HID profile state on resume or via Check HID state. Do not pair
+  or connect automatically on a broadcast.
+
 ## v0.2 — Google TV / Android TV
 - Remote v2 discovery (mDNS _androidtvremote2._tcp), PIN pairing on 6467, command
   channel over TLS on 6466, protobuf framing, device identity / client certificate.

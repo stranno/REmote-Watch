@@ -7,6 +7,10 @@ import android.bluetooth.BluetoothHidDeviceAppSdpSettings;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.content.Context;
+import android.content.BroadcastReceiver;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Build;
 import io.github.remotewatch.core.Diagnostics;
 import io.github.remotewatch.core.HidReports;
 import io.github.remotewatch.core.RemoteBackend;
@@ -26,6 +30,7 @@ public final class HidBackend implements RemoteBackend {
     private boolean closed, foreground, requesting, registering, registered;
     private long registerStart;
     private boolean reportMode = true;
+    private boolean receiverRegistered, retryAfterResume;
 
     public HidBackend(Context context, Consumer<String> status) {
         this.context = context.getApplicationContext();
@@ -37,6 +42,90 @@ public final class HidBackend implements RemoteBackend {
         Diagnostics.event("HID", event, -1);
         status.accept(message);
     }
+    private static String bondState(int state) {
+        return switch (state) {
+            case BluetoothDevice.BOND_NONE -> "NONE";
+            case BluetoothDevice.BOND_BONDING -> "BONDING";
+            case BluetoothDevice.BOND_BONDED -> "BONDED";
+            default -> "UNKNOWN";
+        };
+    }
+
+    private static String scanMode(int mode) {
+        return switch (mode) {
+            case BluetoothAdapter.SCAN_MODE_NONE -> "NONE";
+            case BluetoothAdapter.SCAN_MODE_CONNECTABLE -> "CONNECTABLE";
+            case BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE -> "DISCOVERABLE";
+            default -> "UNKNOWN";
+        };
+    }
+
+    private final BroadcastReceiver observer = new BroadcastReceiver() {
+        @Override public void onReceive(Context ctx, Intent intent) {
+            // Diagnostics only: no automatic pairing, connecting or trust from broadcasts.
+            String action = intent.getAction();
+            if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(action)) {
+                Diagnostics.event("HID_BOND", bondState(intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, -1))
+                        + "->" + bondState(intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)), -1);
+            } else if (BluetoothAdapter.ACTION_SCAN_MODE_CHANGED.equals(action)) {
+                Diagnostics.event("HID_VISIBILITY", scanMode(intent.getIntExtra(BluetoothAdapter.EXTRA_SCAN_MODE, -1)), -1);
+            }
+        }
+    };
+
+    private void observe() {
+        if (receiverRegistered) return;
+        IntentFilter filter = new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        filter.addAction(BluetoothAdapter.ACTION_SCAN_MODE_CHANGED);
+        try {
+            // Bluetooth broadcasts may originate from the privileged Bluetooth process.
+            if (Build.VERSION.SDK_INT >= 33)
+                context.registerReceiver(observer, filter, Context.RECEIVER_EXPORTED);
+            else context.registerReceiver(observer, filter);
+            receiverRegistered = true;
+        } catch (RuntimeException error) {
+            Diagnostics.event("HID_OBSERVER", "UNAVAILABLE", -1);
+        }
+    }
+
+    private String visibility() {
+        try {
+            if (adapter == null) return "NO_ADAPTER";
+            return scanMode(adapter.getScanMode());
+        } catch (SecurityException denied) {
+            return "PERMISSION_DENIED";
+        } catch (RuntimeException error) {
+            return "UNAVAILABLE";
+        }
+    }
+
+    /** Query current profile state on demand, in case a connection callback was missed. */
+    public synchronized String checkState() {
+        int paired = -1;
+        int connected = -1;
+        String visible = visibility();
+        try { if (adapter != null) paired = adapter.getBondedDevices().size(); }
+        catch (RuntimeException ignored) {}
+        try {
+            if (registered && profile != null) {
+                java.util.List<BluetoothDevice> devices = profile.getConnectedDevices();
+                connected = devices.size();
+                if (connected == 0) host = null;
+                else if (host == null || !devices.contains(host)) host = devices.get(0);
+            }
+        } catch (RuntimeException error) {
+            Diagnostics.event("HID", "HOST_STATE_ERROR", -1);
+        }
+        Diagnostics.event("HID_STATE", "REGISTERED=" + registered + " BONDED=" + paired
+                + " CONNECTED=" + connected + " VISIBILITY=" + visible, -1);
+        if (!registered) return "HID not registered · Retry HID";
+        if (host != null) return reportMode ? "HID connected" : "HID boot mode unsupported";
+        if ("DISCOVERABLE".equals(visible)) return "HID ready · visible to hosts";
+        return "HID ready · " + (paired >= 0 ? paired + " bonded" : "not connected");
+    }
+
+    public synchronized boolean isRegistered() { return registered && !closed; }
+
     private final BluetoothHidDevice.Callback callback = new BluetoothHidDevice.Callback() {
         @Override public void onAppStatusChanged(BluetoothDevice pluggedDevice, boolean active) {
             synchronized (HidBackend.this) {
@@ -57,11 +146,22 @@ public final class HidBackend implements RemoteBackend {
                 } catch (RuntimeException error) {
                     Diagnostics.event("HID", "HOST_STATE_ERROR", -1);
                 }
+                if (active) {
+                    status.accept(checkState());
+                } else if (foreground && retryAfterResume) {
+                    // Android may deliver the background unregistration after we return
+                    // from the discoverability dialog. Retry once, not in a polling loop.
+                    retryAfterResume = false;
+                    Diagnostics.event("HID", "RESUME_REGISTER_RETRY", -1);
+                    register();
+                }
             }
         }
         @Override public void onConnectionStateChanged(BluetoothDevice device, int state) {
             synchronized (HidBackend.this) {
-                if (closed || !registered) return;
+                if (closed) return;
+                Diagnostics.event("HID_CONNECTION_STATE", "STATE=" + state + " REGISTERED=" + registered, -1);
+                if (!registered) return;
                 if (state == BluetoothProfile.STATE_CONNECTED) {
                     host = device;
                     update(reportMode ? "HID connected" : "HID boot mode unsupported", "CONNECTED");
@@ -118,10 +218,20 @@ public final class HidBackend implements RemoteBackend {
     public synchronized void open() {
         if (closed) return;
         foreground = true;
-        if (requesting || registering || registered) return;
+        observe();
+        Diagnostics.event("HID", "FOREGROUND", -1);
+        if (registered) {
+            status.accept(checkState());
+            return;
+        }
+        if (requesting || registering) return;
         try {
             if (adapter == null || !adapter.isEnabled()) { update("Enable Bluetooth first", "ADAPTER_OFF"); return; }
-            if (profile != null) { register(); return; }
+            if (profile != null) {
+                retryAfterResume = false;
+                register();
+                return;
+            }
             requesting = true;
             if (!adapter.getProfileProxy(context, listener, BluetoothProfile.HID_DEVICE)) {
                 requesting = false;
@@ -151,12 +261,34 @@ public final class HidBackend implements RemoteBackend {
     }
     public synchronized Set<BluetoothDevice> bonded() throws IOException {
         if (adapter == null || !adapter.isEnabled()) throw new IOException("Enable Bluetooth first.");
-        return adapter.getBondedDevices();
+        Set<BluetoothDevice> devices = adapter.getBondedDevices();
+        Diagnostics.event("HID_BONDED_LIST", "COUNT=" + devices.size(), -1);
+        return devices;
     }
     public synchronized void connect(BluetoothDevice selected) throws IOException {
-        if (!foreground || !registered || profile == null) throw new IOException("HID not ready. Retry.");
-        if (host != null && !host.equals(selected)) throw new IOException("Disconnect current HID host first.");
-        if (!profile.connect(selected)) throw new IOException("HID connect rejected by stack.");
+        Diagnostics.event("HID_CONNECT", "REQUEST", -1);
+        if (!foreground || !registered || profile == null) {
+            Diagnostics.event("HID_CONNECT", "NOT_REGISTERED", -1);
+            throw new IOException("HID not ready. Retry.");
+        }
+        if (host != null && !host.equals(selected)) {
+            Diagnostics.event("HID_CONNECT", "OTHER_HOST", -1);
+            throw new IOException("Disconnect current HID host first.");
+        }
+        if (selected.getBondState() != BluetoothDevice.BOND_BONDED) {
+            Diagnostics.event("HID_CONNECT", "NOT_BONDED", -1);
+            throw new IOException("Pair the Bluetooth host first.");
+        }
+        if (profile.getConnectionState(selected) == BluetoothProfile.STATE_CONNECTED) {
+            host = selected;
+            update("HID connected", "ALREADY_CONNECTED");
+            return;
+        }
+        if (!profile.connect(selected)) {
+            Diagnostics.event("HID_CONNECT", "REJECTED", -1);
+            throw new IOException("HID connect rejected by stack.");
+        }
+        Diagnostics.event("HID_CONNECT", "ACCEPTED", -1);
         update("HID connecting…", "CONNECT_REQUEST");
     }
     public synchronized void disconnect() throws IOException {
@@ -166,11 +298,16 @@ public final class HidBackend implements RemoteBackend {
     /** System may unregister while discoverability / other apps are foreground. */
     public synchronized void suspend() {
         foreground = false;
+        if (registered || registering) retryAfterResume = true;
         Diagnostics.event("HID", "BACKGROUND", -1);
     }
     public synchronized void close() {
         closed = true;
         foreground = false;
+        if (receiverRegistered) {
+            try { context.unregisterReceiver(observer); } catch (RuntimeException ignored) {}
+            receiverRegistered = false;
+        }
         host = null;
         if (profile != null) {
             try { profile.unregisterApp(); } catch (RuntimeException ignored) {}

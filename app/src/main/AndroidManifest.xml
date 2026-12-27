@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE"/>
+    <!-- Read local discoverability mode only; not used for location or background scanning. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
     <!-- DIAL activation is HTTP on a fixed private-LAN endpoint; remote commands remain pinned HTTPS. -->
     <application android:label="REmote Watch" android:icon="@drawable/ic_remote"
         android:theme="@style/AppTheme" android:allowBackup="false"
