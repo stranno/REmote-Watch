@@ -19,6 +19,14 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
   no broad network scanner, no HTTP, no television-side installation.
 - Build and unit-test workflow with optional Telegram result notification.
 
+## v0.1.0.1 — Wi-Fi acquisition hotfix
+- Request direct Wi-Fi through ConnectivityManager rather than merely enumerating
+  already-active networks. Wear OS may suspend Wi-Fi while connected to a phone.
+- Bound acquisition to 20 seconds, release on Activity stop or after 45 seconds
+  of user inactivity, and reacquire on demand. No process-wide routing changes.
+- Wi-Fi readiness and acquisition time shown after certificate inspection.
+- Test pairing with Bluetooth remaining enabled on the Galaxy Watch7.
+
 ## v0.1.1 — Fire TV reliability and convenience
 - SSDP/DIAL discovery, read descriptor only from the responding local host;
   deduplicate by USN, retain manual fallback and a stored device list.

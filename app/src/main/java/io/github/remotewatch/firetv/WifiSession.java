@@ -1,0 +1,160 @@
+package io.github.remotewatch.firetv;
+
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
+import android.os.SystemClock;
+import java.io.IOException;
+
+/**
+ * An explicitly requested Wi-Fi lease scoped to the foreground remote.
+ *
+ * Wear OS can switch its Wi-Fi radio off while tunnelling internet traffic
+ * through a Bluetooth-connected phone. Enumerating existing networks alone
+ * cannot acquire the watch's own LAN connection.
+ *
+ * All HTTP and TCP calls use the returned Network; never bind the process or
+ * fall back to the phone, cellular or VPN. Waiting is on the app worker.
+ */
+public final class WifiSession {
+    private static final long WAIT_MS = 20_000L;
+    private final ConnectivityManager manager;
+    private final Object lock = new Object();
+    private boolean foreground;
+    private ConnectivityManager.NetworkCallback request;
+    private Network network;
+    private boolean unavailable;
+    private long startedAt;
+    private long lastAcquisitionMs = -1;
+
+    public WifiSession(Context context) {
+        manager = context.getApplicationContext().getSystemService(ConnectivityManager.class);
+    }
+
+    /** Called by Activity.onStart. Does not power up Wi-Fi by itself. */
+    public void start() {
+        synchronized (lock) { foreground = true; }
+    }
+
+    /** Called by Activity.onStop. Cancels any pending request and wakes waiters. */
+    public void stop() {
+        release(false);
+    }
+
+    /** Let Wear OS power down the radio after foreground inactivity. */
+    public void releaseIdle() {
+        release(true);
+    }
+
+    private void release(boolean keepForeground) {
+        ConnectivityManager.NetworkCallback old;
+        synchronized (lock) {
+            if (!keepForeground) foreground = false;
+            old = request;
+            request = null;
+            network = null;
+            unavailable = false;
+            lock.notifyAll();
+        }
+        unregister(old);
+    }
+
+    private void unregister(ConnectivityManager.NetworkCallback old) {
+        if (old == null) return;
+        try {
+            manager.unregisterNetworkCallback(old);
+        } catch (IllegalArgumentException alreadyReleased) {
+            // Android can already have released a request that timed out.
+        }
+    }
+
+    public long lastAcquisitionMs() {
+        synchronized (lock) { return lastAcquisitionMs; }
+    }
+
+    private void beginLocked() throws IOException {
+        if (manager == null) throw new IOException("Network service unavailable.");
+        startedAt = SystemClock.elapsedRealtime();
+        lastAcquisitionMs = -1;
+        unavailable = false;
+        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network available) {
+                synchronized (lock) {
+                    if (request != this || !foreground) return;
+                    network = available;
+                    unavailable = false;
+                    lastAcquisitionMs = SystemClock.elapsedRealtime() - startedAt;
+                    lock.notifyAll();
+                }
+            }
+
+            @Override public void onLost(Network lost) {
+                synchronized (lock) {
+                    if (request != this || !lost.equals(network)) return;
+                    network = null;
+                    startedAt = SystemClock.elapsedRealtime();
+                    lastAcquisitionMs = -1;
+                    lock.notifyAll();
+                }
+            }
+
+            @Override public void onUnavailable() {
+                synchronized (lock) {
+                    if (request != this) return;
+                    unavailable = true;
+                    network = null;
+                    lock.notifyAll();
+                }
+            }
+        };
+        request = callback;
+        // Don't require VALIDATED/internet reachability: the TV is a local host.
+        NetworkRequest wifiOnly = new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build();
+        try {
+            manager.requestNetwork(wifiOnly, callback, (int) WAIT_MS);
+        } catch (RuntimeException error) {
+            request = null;
+            network = null;
+            throw new IOException("Could not request watch Wi-Fi. Check Wi-Fi settings.", error);
+        }
+    }
+
+    /**
+     * Return a directly routed Wi-Fi Network, waiting for acquisition if needed.
+     * Each wait is bounded, including after a lost connection. No polling.
+     */
+    Network acquire() throws IOException {
+        ConnectivityManager.NetworkCallback old = null;
+        synchronized (lock) {
+            if (!foreground) throw new IOException("Remote inactive; reopen it and retry.");
+            if (request == null) beginLocked();
+            ConnectivityManager.NetworkCallback expected = request;
+            long deadline = SystemClock.elapsedRealtime() + WAIT_MS;
+            while (foreground && request == expected && network == null && !unavailable) {
+                long remaining = deadline - SystemClock.elapsedRealtime();
+                if (remaining <= 0) break;
+                try {
+                    lock.wait(remaining);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Wi-Fi request interrupted.", error);
+                }
+            }
+            if (!foreground || request != expected)
+                throw new IOException("Remote inactive; reopen it and retry.");
+            if (network != null) return network;
+            old = request;
+            request = null;
+            network = null;
+            unavailable = false;
+            lock.notifyAll();
+        }
+        unregister(old);
+        throw new IOException("No watch Wi-Fi after 20 s. Check saved Wi-Fi and retry.");
+    }
+}

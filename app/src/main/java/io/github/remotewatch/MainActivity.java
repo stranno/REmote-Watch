@@ -8,6 +8,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
@@ -21,6 +23,7 @@ import io.github.remotewatch.core.RemoteBackend;
 import io.github.remotewatch.core.RemoteKey;
 import io.github.remotewatch.firetv.DeviceStore;
 import io.github.remotewatch.firetv.FireTvBackend;
+import io.github.remotewatch.firetv.WifiSession;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.Set;
@@ -41,6 +44,12 @@ public final class MainActivity extends Activity {
     private LinearLayout content;
     private TextView status;
     private DeviceStore store;
+    private WifiSession wifi;
+    private final Handler idleHandler = new Handler(Looper.getMainLooper());
+    private static final long WIFI_IDLE_MS = 45_000L;
+    private final Runnable wifiIdleRelease = () -> {
+        if (!busy && wifi != null) wifi.releaseIdle();
+    };
     private RemoteBackend backend;
     private FireTvBackend.Device device;
     private Set<RemoteKey> keys = FireTvBackend.basicKeys();
@@ -48,6 +57,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
         store = new DeviceStore(getApplicationContext());
+        wifi = new WifiSession(getApplicationContext());
         showSetup();
         run("Loading pairing…", store::load, saved -> {
             if (saved != null) {
@@ -150,7 +160,7 @@ public final class MainActivity extends Activity {
     private void showSetup() {
         screen("REmote Watch");
         addStatus("Pair an awake Fire TV.");
-        TextView info = label("Connect the watch to your TV's Wi-Fi network.", 13, Color.WHITE);
+        TextView info = label("The watch will request its own Wi-Fi connection.", 13, Color.WHITE);
         content.addView(info);
         fullButton("Pair Fire TV", this::askIp);
         if (device != null) fullButton("Return to remote", this::showRemote);
@@ -207,8 +217,11 @@ public final class MainActivity extends Activity {
             String ip = input.getText().toString().trim();
             if (!Protocol.privateIpv4(ip)) { input.setError("Private IPv4 required"); return; }
             dialog.dismiss();
-            run("Inspecting TV certificate…", () -> FireTvBackend.inspect(getApplicationContext(), ip),
-                    fingerprint -> confirmCertificate(ip, fingerprint));
+            run("Acquiring Wi-Fi / TV TLS…", () -> FireTvBackend.inspect(wifi, ip),
+                    fingerprint -> {
+                        setStatus("Wi-Fi ready · " + wifi.lastAcquisitionMs() + " ms");
+                        confirmCertificate(ip, fingerprint);
+                    });
         }));
         dialog.show();
     }
@@ -222,7 +235,7 @@ public final class MainActivity extends Activity {
                         + "The watch will require this exact certificate after pairing.")
                 .setNegativeButton("Cancel", (d, w) -> setStatus("Pairing cancelled."))
                 .setPositiveButton("Request PIN", (d, w) -> run("Requesting TV PIN…", () -> {
-                    FireTvBackend.requestPin(getApplicationContext(), ip, fingerprint);
+                    FireTvBackend.requestPin(wifi, ip, fingerprint);
                     return true;
                 }, ignored -> askPin(ip, fingerprint))).show();
     }
@@ -242,7 +255,7 @@ public final class MainActivity extends Activity {
             if (!value.matches("[0-9]{4}")) { pin.setError("Four digits required"); return; }
             dialog.dismiss();
             run("Verifying PIN…", () -> {
-                FireTvBackend.Device paired = FireTvBackend.verifyPin(getApplicationContext(), ip, fingerprint, value);
+                FireTvBackend.Device paired = FireTvBackend.verifyPin(wifi, ip, fingerprint, value);
                 store.save(paired);
                 return paired;
             }, paired -> {
@@ -255,7 +268,7 @@ public final class MainActivity extends Activity {
 
     private void activate(FireTvBackend.Device paired) {
         device = paired;
-        backend = new FireTvBackend(getApplicationContext(), paired);
+        backend = new FireTvBackend(wifi, paired);
         keys = FireTvBackend.basicKeys();
         showRemote();
     }
@@ -299,6 +312,7 @@ public final class MainActivity extends Activity {
 
     private <T> void run(String message, Callable<T> operation, Consumer<T> success) {
         if (busy) return;
+        idleHandler.removeCallbacks(wifiIdleRelease);
         setBusy(true);
         setStatus(message);
         worker.execute(() -> {
@@ -308,6 +322,7 @@ public final class MainActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     setBusy(false);
                     success.accept(result);
+                    scheduleIdleRelease();
                 });
             } catch (Exception e) {
                 // Deliberately do not log server responses, tokens, PINs or addresses.
@@ -324,12 +339,31 @@ public final class MainActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     setBusy(false);
                     setStatus(error);
+                    scheduleIdleRelease();
                 });
             }
         });
     }
 
+    private void scheduleIdleRelease() {
+        idleHandler.removeCallbacks(wifiIdleRelease);
+        if (!busy) idleHandler.postDelayed(wifiIdleRelease, WIFI_IDLE_MS);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        wifi.start();
+    }
+
+    @Override protected void onStop() {
+        idleHandler.removeCallbacks(wifiIdleRelease);
+        wifi.stop();
+        super.onStop();
+    }
+
     @Override protected void onDestroy() {
+        idleHandler.removeCallbacks(wifiIdleRelease);
+        wifi.stop();
         worker.shutdown(); // in-flight discrete request may finish; no key is held.
         super.onDestroy();
     }

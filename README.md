@@ -2,10 +2,15 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.0 — Fire TV proof of concept.** Enter the IP of an awake Fire TV,
+**v0.1.0.1 — Fire TV proof of concept (Wi-Fi acquisition hotfix).** Enter the IP of an awake Fire TV,
 approve its certificate, and pair with the TV's on-screen PIN. Basic navigation
 and play/pause are supported; volume appears when advertised by the device.
 No phone companion, developer settings on the TV, ADB control, or cloud.
+
+On Wear OS the watch can suspend Wi-Fi while a phone is connected over Bluetooth.
+REmote Watch now explicitly requests the watch's own saved Wi-Fi network, waits
+up to 20 seconds for acquisition, and releases it after 45 seconds of inactivity
+or when the activity stops. It never routes through the phone or cellular.
 
 See [roadmap, security notes and hardware test plan](docs/ROADMAP.md).
 

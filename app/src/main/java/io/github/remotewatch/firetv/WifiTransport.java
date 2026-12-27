@@ -1,9 +1,5 @@
 package io.github.remotewatch.firetv;
 
-import android.content.Context;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,21 +24,12 @@ import io.github.remotewatch.core.Protocol;
 final class WifiTransport {
     private static final int TIMEOUT = 4000;
     private static final int MAX_RESPONSE = 65536;
-    private final ConnectivityManager connectivity;
+    private final WifiSession session;
     private String cachedPin;
     private SSLSocketFactory cachedFactory;
 
-    WifiTransport(Context context) {
-        connectivity = context.getSystemService(ConnectivityManager.class);
-    }
-
-    private Network wifi() throws IOException {
-        for (Network network : connectivity.getAllNetworks()) {
-            NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
-            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                    && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return network;
-        }
-        throw new IOException("No Wi-Fi connection. Enable Wi-Fi on the watch.");
+    WifiTransport(WifiSession session) {
+        this.session = session;
     }
 
     static String fingerprint(X509Certificate certificate) throws CertificateException {
@@ -90,7 +77,7 @@ final class WifiTransport {
     String inspect(String ip) throws Exception {
         if (!Protocol.privateIpv4(ip)) throw new IOException("Use a private IPv4 address.");
         X509Certificate[] captured = new X509Certificate[1];
-        try (Socket base = wifi().getSocketFactory().createSocket()) {
+        try (Socket base = session.acquire().getSocketFactory().createSocket()) {
             base.connect(new InetSocketAddress(ip, 8080), TIMEOUT);
             base.setSoTimeout(TIMEOUT);
             SSLContext context = tls(trust(null, captured));
@@ -106,7 +93,7 @@ final class WifiTransport {
     String request(String ip, String pin, String method, String path, String token, String body) throws Exception {
         if (!Protocol.privateIpv4(ip) || pin == null || !pin.matches("[A-F0-9]{64}"))
             throw new IOException("Invalid device or certificate pin.");
-        HttpsURLConnection conn = (HttpsURLConnection) wifi().openConnection(new URL("https://" + ip + ":8080" + path));
+        HttpsURLConnection conn = (HttpsURLConnection) session.acquire().openConnection(new URL("https://" + ip + ":8080" + path));
         conn.setSSLSocketFactory(pinnedFactory(pin));
         // Identity is the exact certificate approved at pairing, not its DNS name.
         conn.setHostnameVerifier((hostname, session) -> {

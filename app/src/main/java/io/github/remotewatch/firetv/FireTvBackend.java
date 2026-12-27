@@ -1,6 +1,5 @@
 package io.github.remotewatch.firetv;
 
-import android.content.Context;
 import io.github.remotewatch.core.Protocol;
 import io.github.remotewatch.core.RemoteBackend;
 import io.github.remotewatch.core.RemoteKey;
@@ -30,20 +29,20 @@ public final class FireTvBackend implements RemoteBackend {
     private final WifiTransport transport;
     private final Device device;
 
-    public FireTvBackend(Context context, Device device) {
-        transport = new WifiTransport(context);
+    public FireTvBackend(WifiSession session, Device device) {
+        transport = new WifiTransport(session);
         this.device = device;
     }
-    public static String inspect(Context context, String ip) throws Exception {
-        return new WifiTransport(context).inspect(ip);
+    public static String inspect(WifiSession session, String ip) throws Exception {
+        return new WifiTransport(session).inspect(ip);
     }
-    public static void requestPin(Context context, String ip, String fingerprint) throws Exception {
-        new WifiTransport(context).request(ip, fingerprint, "POST", "/v1/FireTV/pin/display",
+    public static void requestPin(WifiSession session, String ip, String fingerprint) throws Exception {
+        new WifiTransport(session).request(ip, fingerprint, "POST", "/v1/FireTV/pin/display",
                 null, new JSONObject().put("friendlyName", "REmote Watch").toString());
     }
-    public static Device verifyPin(Context context, String ip, String fingerprint, String pin) throws Exception {
+    public static Device verifyPin(WifiSession session, String ip, String fingerprint, String pin) throws Exception {
         if (!pin.matches("[0-9]{4}")) throw new IOException("Enter the four-digit PIN.");
-        WifiTransport wire = new WifiTransport(context);
+        WifiTransport wire = new WifiTransport(session);
         for (int attempt = 0; attempt < 4; attempt++) {
             String reply = wire.request(ip, fingerprint, "POST", "/v1/FireTV/pin/verify", null,
                     new JSONObject().put("pin", pin).toString());
@@ -56,7 +55,7 @@ public final class FireTvBackend implements RemoteBackend {
                 throw new IOException("PIN verification did not return a valid token.");
             Device candidate = new Device(ip, fingerprint, token);
             // Validate that this really is an authorized token before persisting.
-            new FireTvBackend(context, candidate).ping();
+            new FireTvBackend(session, candidate).ping();
             return candidate;
         }
         throw new IOException("PIN accepted but no token returned. Request a new PIN.");
