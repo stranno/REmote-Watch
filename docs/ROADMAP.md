@@ -258,3 +258,25 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Verify TCL -> Fire TV -> TCL without re-pairing, then close/reopen the watch
   on each last-used host. Upgrade the Probe on Fire TV only if desired;
   existing pairing utility continues to work.
+
+## Stable reconnect window and peer diagnostics (0.1.1.11)
+- With Fire TV powered off, the TCL did not produce a new successful GATT
+  connection callback in the supplied isolated test. Previous mixed-host logs
+  showed unselected peers reading Battery Level; identities were not logged.
+- Log partial address suffixes for selected and actually connected devices,
+  bond status, remembered status, GATT reads, and foreground/background changes.
+  The suffix is diagnostic only; full exact bond identity remains mandatory.
+- Keep one active advertising window on repeat requests for the same host,
+  rather than restarting advertising or cancelling a pending connection.
+  Use low-latency, high-power BLE advertisements during the bounded window;
+  explicitly mark discoverable when supported by Android.
+- Allow a single direct GATT connect request if a normal autoConnect request
+  has not attached a host after 15 seconds. Keep advertising during the retry;
+  cancel the fallback when the selected host attaches or leaves foreground.
+  This is a compatibility experiment, not a way to force the TV to subscribe.
+- On the watch, retain screen-on for at most 60 seconds during a pending
+  connection/approval/encryption episode; stop when ready, on explicit stop,
+  or on background. Repeated status events do not prolong the timer.
+- Test with the Watch7 visible and no repeated button presses for one minute.
+  Compare TARGET/PEER, BACKGROUND, DIRECT_FALLBACK_SCHEDULE, and GATT callbacks.
+  No changes to the saved host registry, CCC handling, report map, or signing.

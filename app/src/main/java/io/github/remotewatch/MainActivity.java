@@ -77,6 +77,15 @@ public final class MainActivity extends Activity {
     private RemoteBackend backend;
     private HidBackend hid;
     private BleHidBackend ble;
+    private static final long BLE_WAKE_WINDOW_MS = 60_000L;
+    private boolean bleWaitingEpisode, bleWakePinned;
+    private final Runnable bleWakeExpiry = () -> {
+        if (bleWakePinned) {
+            bleWakePinned = false;
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            Diagnostics.event("BLE_WAKE", "WINDOW_EXPIRED", -1);
+        }
+    };
     private HidReports.Mode hidMode = HidReports.Mode.STANDARD;
     private static final int BT_CONNECT = 21, BT_ADVERTISE = 22, BT_VISIBLE_RESULT = 23, BT_SCAN = 24, BT_BLE = 25;
     private BluetoothHostDiscovery hostDiscovery;
@@ -356,6 +365,7 @@ public final class MainActivity extends Activity {
         endPairingWindow();
         visibilityPermissionAsked = false;
         if (hid != null) hid.close();
+        endBleWakeWindow();
         if (ble != null) { ble.close(); ble = null; }
         if (!debugWifi) wifi.releaseIdle();
         hid = new HidBackend(this, hidMode, message -> runOnUiThread(() -> {
@@ -437,18 +447,26 @@ public final class MainActivity extends Activity {
         cancelHostScan();
         endPairingWindow();
         if (hid != null) { hid.close(); hid = null; }
+        endBleWakeWindow();
         if (ble != null) ble.close();
         if (!debugWifi) wifi.releaseIdle();
         ble = new BleHidBackend(this, message -> runOnUiThread(() -> {
-            if (ble != null && backend == ble && !isDestroyed() && !busy) setStatus(message);
+            if (ble != null && backend == ble && !isDestroyed()) {
+                if (!busy) setStatus(message);
+                updateBleWakeWindow();
+            }
         }));
         backend = ble;
         keys = ble.capabilities();
         screen("Bluetooth LE HID");
         addStatus("Experimental · gamepad");
-        fullButton("Reconnect BLE", () -> { if (ble != null) ble.reconnectRemembered(); });
+        fullButton("Reconnect BLE", () -> {
+            if (ble != null) { endBleWakeWindow(); ble.reconnectRemembered(); updateBleWakeWindow(); }
+        });
         fullButton("Choose paired BLE host", this::chooseBleHost);
-        fullButton("Pair another BLE host", () -> { if (ble != null) ble.pairAnother(); });
+        fullButton("Pair another BLE host", () -> {
+            if (ble != null) { endBleWakeWindow(); ble.pairAnother(); updateBleWakeWindow(); }
+        });
         fullButton("Approve bonded host", this::approveBleHost);
         fullButton("Recover prior HID subscription", this::recoverBleSubscription);
         addControls();
@@ -485,7 +503,8 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Choose paired BLE host")
                     .setItems(labels, (dialog, index) -> {
                         if (ble != target) return;
-                        try { target.reconnect(devices.get(index)); }
+                        endBleWakeWindow();
+                        try { target.reconnect(devices.get(index)); updateBleWakeWindow(); }
                         catch (java.io.IOException error) { setStatus(error.getMessage()); }
                     }).setNegativeButton("Cancel", null).show();
         } catch (RuntimeException error) { setStatus("Paired devices unavailable"); }
@@ -533,7 +552,33 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
+    private void updateBleWakeWindow() {
+        if (ble == null || backend != ble || !ble.connectionPending()) {
+            endBleWakeWindow();
+            return;
+        }
+        // Start once per waiting episode. Repeated state notifications must
+        // not extend the window indefinitely.
+        if (bleWaitingEpisode) return;
+        bleWaitingEpisode = true;
+        bleWakePinned = true;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        idleHandler.postDelayed(bleWakeExpiry, BLE_WAKE_WINDOW_MS);
+        Diagnostics.event("BLE_WAKE", "WINDOW_STARTED SEC=60", -1);
+    }
+
+    private void endBleWakeWindow() {
+        idleHandler.removeCallbacks(bleWakeExpiry);
+        bleWaitingEpisode = false;
+        if (bleWakePinned) {
+            bleWakePinned = false;
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            Diagnostics.event("BLE_WAKE", "WINDOW_ENDED", -1);
+        }
+    }
+
     private void leaveBle() {
+        endBleWakeWindow();
         if (ble != null) ble.close();
         ble = null; backend = null;
         keys = FireTvBackend.basicKeys();
@@ -953,6 +998,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        endBleWakeWindow();
         cancelHostScan();
         idleHandler.removeCallbacks(wifiIdleRelease);
         wifi.stop();
@@ -962,6 +1008,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        endBleWakeWindow();
         cancelHostScan();
         idleHandler.removeCallbacks(wifiIdleRelease);
         idleHandler.removeCallbacks(debugWifiExpiry);
