@@ -103,6 +103,19 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Compare working phone HID sessions with the Xiaomi and Fire TV; obtain system
   Bluetooth stack events if the application callbacks cannot explain rejection.
 
+## v0.1.1.5 — HID compatibility experiments
+- Preserve the original Standard descriptor; add Keyboard only (no Report ID
+  in Report Protocol), Boot keyboard (Report ID 1), and Gamepad variants.
+- Acknowledge valid keyboard LED output reports and use the correct neutral
+  input for each profile; Gamepad releases the hat to its null state.
+- One active registration at a time; explicitly disconnect before switching,
+  await the system's unregister callback, and retain the user's chosen mode.
+- Log the profile on connection attempts and SDP registration. Test each variant
+  with the Xiaomi and Fire TV; retain the working OnePlus bond as control.
+- Fresh TV bonding may be necessary if the host caches SDP; no auto-unpair.
+- Public HID APIs cannot force the host to choose Boot mode or set the watch's
+  global Bluetooth device class. If rejection persists, inspect HCI signalling.
+
 ## v0.2 — Google TV / Android TV
 - Remote v2 discovery (mDNS _androidtvremote2._tcp), PIN pairing on 6467, command
   channel over TLS on 6466, protobuf framing, device identity / client certificate.

@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.1.4 — Extended Bluetooth and Wi-Fi diagnostics.** Discover an awake Fire TV or enter its IP,
+**v0.1.1.5 — Experimental HID compatibility profiles.** Discover an awake Fire TV or enter its IP,
 approve its certificate, and pair with the TV's on-screen PIN. Basic navigation
 and play/pause are supported; volume appears when advertised by the device.
 No phone companion, developer settings on the TV, ADB control, or cloud.
@@ -45,6 +45,25 @@ Nothing automatically pairs or removes the existing phone bond.
 The visibility prompt now records its result, local scan mode when available,
 and bond/connection state. The screen stays awake during the temporary pairing window. Bluetooth report acceptance is not a TV acknowledgement.
 Return to Fire TV preserves the existing Wi-Fi pairing.
+
+The Bluetooth remote offers four explicitly selected **HID profiles**:
+- **Standard:** original keyboard + consumer control descriptor, unchanged.
+- **Keyboard only:** plain keyboard without Report IDs in Report Protocol,
+  LED output, and Bluetooth Boot Protocol support if the host requests it.
+- **Boot keyboard:** same basic keyboard with Report ID 1 in both modes,
+  permitting Bluetooth's fixed Boot keyboard format when requested by the host.
+  The host chooses the actual protocol; the app does not force Boot mode.
+- **Gamepad:** standard Generic Desktop gamepad, centered axes, nullable D-pad
+  hat and buttons. Only basic navigation, select, back and menu are exposed;
+  the target decides what the buttons mean.
+
+The last chosen profile is saved locally, initially Standard. Disconnect the HID
+host before switching; Android must confirm unregistration before the new SDP
+descriptor is registered. No automatic reconnect, unpairing or global Bluetooth
+name/class change. If a target caches the previous SDP descriptor, it may need
+to forget and re-pair the watch after selecting a different profile. Do not remove
+the existing phone bond to test a TV. All variants log their profile and protocol.
+Only Standard was previously validated on hardware; other profiles need testing.
 
 The extended HID trace correlates attempts, time to connect, connected duration,
 foreground/profile registration state, app-requested disconnects, observed ACL

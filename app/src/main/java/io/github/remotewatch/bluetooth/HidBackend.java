@@ -18,7 +18,6 @@ import io.github.remotewatch.core.HidReports;
 import io.github.remotewatch.core.RemoteBackend;
 import io.github.remotewatch.core.RemoteKey;
 import java.io.IOException;
-import java.util.EnumSet;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -38,13 +37,26 @@ public final class HidBackend implements RemoteBackend {
     private boolean closed, foreground, requesting, registering, registered;
     private long registerStart;
     private boolean reportMode = true;
+    private HidReports.Mode mode;
+    // Do not register the next descriptor until Android confirms unregistration.
+    private HidReports.Mode pendingMode;
+    private byte keyboardLeds;
+    private final android.os.Handler switchHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable switchTimeout = this::onSwitchTimeout;
+    private synchronized void onSwitchTimeout() {
+        if (!closed && pendingMode != null) {
+            Diagnostics.event("HID_PROFILE", "SWITCH_CALLBACK_TIMEOUT NEXT=" + pendingMode.name(), -1);
+            status.accept("Profile switch pending · Retry HID");
+        }
+    }
     private boolean receiverRegistered, retryAfterResume;
 
-    public HidBackend(Context context, Consumer<String> status) {
+    public HidBackend(Context context, HidReports.Mode mode, Consumer<String> status) {
         this.context = context.getApplicationContext();
         BluetoothManager manager = this.context.getSystemService(BluetoothManager.class);
         adapter = manager == null ? null : manager.getAdapter();
         this.status = status;
+        this.mode = mode;
     }
     private void update(String message, String event) {
         Diagnostics.event("HID", event, -1);
@@ -57,7 +69,8 @@ public final class HidBackend implements RemoteBackend {
         localDisconnectRequested = false;
         controlRequests = 0;
         attemptNumber++;
-        Diagnostics.event("HID_LINK", "ATTEMPT=" + attemptNumber + " SOURCE=" + source, -1);
+        Diagnostics.event("HID_LINK", "ATTEMPT=" + attemptNumber + " SOURCE=" + source
+                + " PROFILE=" + mode.name(), -1);
     }
 
     private boolean samePeer(BluetoothDevice peer) {
@@ -70,7 +83,8 @@ public final class HidBackend implements RemoteBackend {
 
     private String flags() {
         return " ATTEMPT=" + attemptNumber + " FOREGROUND=" + foreground
-                + " REGISTERED=" + registered + " REPORT_MODE=" + reportMode;
+                + " REGISTERED=" + registered + " REPORT_MODE=" + reportMode
+                + " PROFILE=" + mode.name();
     }
 
     private void traceConnected(BluetoothDevice peer, String source) {
@@ -246,7 +260,7 @@ public final class HidBackend implements RemoteBackend {
             Diagnostics.event("HID", "HOST_STATE_ERROR", -1);
         }
         Diagnostics.event("HID_STATE", "REGISTERED=" + registered + " BONDED=" + paired
-                + " CONNECTED=" + connected + " VISIBILITY=" + visible, -1);
+                + " CONNECTED=" + connected + " VISIBILITY=" + visible + " PROFILE=" + mode.name(), -1);
         if (pendingBond != null) {
             try {
                 int state = pendingBond.getBondState();
@@ -259,13 +273,57 @@ public final class HidBackend implements RemoteBackend {
                 }
             } catch (RuntimeException ignored) {}
         }
+        if (pendingMode != null) return "Switching HID profile…";
         if (!registered) return "HID not registered · Retry HID";
-        if (host != null) return reportMode ? "HID connected" : "HID boot mode unsupported";
+        if (host != null) return connectedStatus();
         if ("DISCOVERABLE".equals(visible)) return "HID ready · visible to hosts";
         return "HID ready · " + (paired >= 0 ? paired + " bonded" : "not connected");
     }
 
-    public synchronized boolean isRegistered() { return registered && !closed; }
+    private String connectedStatus() {
+        return reportMode ? "HID connected" : mode.supportsBoot()
+                ? "HID connected · Boot" : "HID boot mode unsupported";
+    }
+
+    public synchronized boolean isRegistered() { return registered && !closed && pendingMode == null; }
+
+    /** Explicit profile change; never remove a bond or change the adapter's global identity. */
+    public synchronized void selectMode(HidReports.Mode next) throws IOException {
+        if (closed || !foreground) throw new IOException("Remote inactive; reopen and retry.");
+        if (pendingMode != null || registering || requesting)
+            throw new IOException("Profile change pending; wait or Retry HID.");
+        if (next == mode) return;
+        // Don't interrupt an existing connection, inquiry or system pairing.
+        if (pendingBond != null && pendingBond.getBondState() == BluetoothDevice.BOND_BONDING)
+            throw new IOException("Finish system pairing first.");
+        if (hasConnectedHost() || (profile != null && !profile.getDevicesMatchingConnectionStates(
+                new int[]{BluetoothProfile.STATE_CONNECTING, BluetoothProfile.STATE_DISCONNECTING,
+                        BluetoothProfile.STATE_CONNECTED}).isEmpty()))
+            throw new IOException("Disconnect host before changing profile.");
+        if (adapter != null && adapter.isDiscovering())
+            throw new IOException("Wait for Bluetooth scan to finish.");
+        if (registered && profile != null) {
+            pendingMode = next;
+            Diagnostics.event("HID_PROFILE", "SWITCH_REQUEST FROM=" + mode.name() + " TO=" + next.name(), -1);
+            try {
+                if (!profile.unregisterApp()) throw new IOException("Profile switch rejected; Retry HID.");
+            } catch (IOException | RuntimeException error) {
+                pendingMode = null;
+                throw error;
+            }
+            traceEnded("PROFILE_SWITCH");
+            registered = false;
+            host = null;
+            status.accept("Switching HID profile…");
+            switchHandler.postDelayed(switchTimeout, 5000L);
+        } else {
+            mode = next;
+            reportMode = true;
+            keyboardLeds = 0;
+            Diagnostics.event("HID_PROFILE", "SELECTED=" + mode.name(), -1);
+            open();
+        }
+    }
 
     /** Avoid running inquiry while we're using the HID transport. */
     public synchronized boolean hasConnectedHost() {
@@ -280,6 +338,7 @@ public final class HidBackend implements RemoteBackend {
     /** Pair only the explicit user-selected device, using Android's system confirmation UI. */
     public synchronized String pair(BluetoothDevice selected) throws IOException {
         if (closed || !foreground) throw new IOException("Remote inactive; retry.");
+        if (!isRegistered()) throw new IOException("HID profile not ready. Retry.");
         if (adapter == null || !adapter.isEnabled()) throw new IOException("Enable Bluetooth first.");
         // The inquiry must have ended before bonding. Do not stop a scan owned by another app.
         if (adapter.isDiscovering()) throw new IOException("Bluetooth inquiry still running; retry shortly.");
@@ -319,6 +378,21 @@ public final class HidBackend implements RemoteBackend {
         @Override public void onAppStatusChanged(BluetoothDevice pluggedDevice, boolean active) {
             synchronized (HidBackend.this) {
                 if (closed) return;
+                if (pendingMode != null) {
+                    if (active) return; // still the old registration
+                    switchHandler.removeCallbacks(switchTimeout);
+                    mode = pendingMode;
+                    pendingMode = null;
+                    registering = false;
+                    registered = false;
+                    host = null;
+                    reportMode = true;
+                    keyboardLeds = 0;
+                    retryAfterResume = false;
+                    Diagnostics.event("HID_PROFILE", "SELECTED=" + mode.name(), -1);
+                    if (foreground) register();
+                    return;
+                }
                 registering = false;
                 if (!active) {
                     traceEnded("APP_UNREGISTERED");
@@ -326,8 +400,9 @@ public final class HidBackend implements RemoteBackend {
                 }
                 registered = active;
                 reportMode = true;
+                keyboardLeds = 0;
                 Diagnostics.event("HID_APP_STATUS", "ACTIVE=" + active + " PLUGGED=" + (pluggedDevice != null)
-                        + " FOREGROUND=" + foreground, -1);
+                        + " FOREGROUND=" + foreground + " PROFILE=" + mode.name(), -1);
                 Diagnostics.event("HID_REGISTER", active ? "OK" : "UNREGISTERED",
                         active ? Diagnostics.now() - registerStart : -1);
                 update(active ? "HID ready · pair from TV" : "HID inactive · Retry", active ? "READY" : "INACTIVE");
@@ -336,7 +411,7 @@ public final class HidBackend implements RemoteBackend {
                             && profile.getConnectionState(pluggedDevice) == BluetoothProfile.STATE_CONNECTED) {
                         host = pluggedDevice;
                         traceConnected(pluggedDevice, "APP_STATUS");
-                        update("HID connected", "CONNECTED");
+                        update(connectedStatus(), "CONNECTED");
                     }
                 } catch (RuntimeException error) {
                     Diagnostics.event("HID", "HOST_STATE_ERROR", -1);
@@ -361,13 +436,13 @@ public final class HidBackend implements RemoteBackend {
                 if (state == BluetoothProfile.STATE_CONNECTED) {
                     traceConnected(device, "CALLBACK");
                     host = device;
-                    update(reportMode ? "HID connected" : "HID boot mode unsupported", "CONNECTED");
+                    update(connectedStatus(), "CONNECTED");
                 } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                     if (samePeer(device)) {
                         traceEnded("DISCONNECTED");
                         tracePeerMetadata(device);
                     }
-                    if (device.equals(host)) { host = null; reportMode = true; }
+                    if (device.equals(host)) { host = null; reportMode = true; keyboardLeds = 0; }
                     update(host == null ? "HID disconnected" : "HID connected", "DISCONNECTED");
                 } else if (state == BluetoothProfile.STATE_CONNECTING) {
                     ensureTrace(device, "HOST_OR_STACK");
@@ -380,11 +455,13 @@ public final class HidBackend implements RemoteBackend {
         }
         @Override public void onSetProtocol(BluetoothDevice device, byte protocol) {
             synchronized (HidBackend.this) {
-                if (closed) return;
+                if (closed || pendingMode != null) return;
                 reportMode = protocol == BluetoothHidDevice.PROTOCOL_REPORT_MODE;
+                keyboardLeds = 0;
                 traceControl(device, "SET_PROTOCOL", "MODE=" + (protocol & 255));
                 Diagnostics.event("HID_PROTOCOL", "MODE=" + (protocol & 255), -1);
-                if (!reportMode) update("HID boot mode unsupported", "BOOT_MODE");
+                if (!reportMode) update(mode.supportsBoot() ? "HID boot mode" : "HID boot mode unsupported", "BOOT_MODE");
+                else if (mode != HidReports.Mode.STANDARD) update("HID report mode", "REPORT_MODE");
             }
         }
         @Override public void onGetReport(BluetoothDevice device, byte type, byte id, int bufferSize) {
@@ -392,13 +469,31 @@ public final class HidBackend implements RemoteBackend {
                 if (closed) return;
                 traceControl(device, "GET_REPORT", "TYPE=" + (type & 255) + " ID=" + (id & 255)
                         + " SIZE=" + bufferSize);
-                if (profile == null || !registered || !reportMode) {
+                if (profile == null || !registered || pendingMode != null || (!reportMode && !mode.supportsBoot())) {
                     Diagnostics.event("HID_GET_REPORT", "IGNORED" + flags(), -1);
                     return;
                 }
                 int report = id & 255;
                 try {
-                    // Preserve the existing reply behavior; record which response the stack accepts.
+                    if (mode != HidReports.Mode.STANDARD) {
+                        byte[] value = type == BluetoothHidDevice.REPORT_TYPE_INPUT
+                                ? HidReports.neutralInput(mode, reportMode, report)
+                                : type == BluetoothHidDevice.REPORT_TYPE_OUTPUT
+                                && HidReports.keyboardOutput(mode, reportMode, report)
+                                ? new byte[]{keyboardLeds} : null;
+                        if (value == null) {
+                            boolean accepted = profile.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID);
+                            Diagnostics.event("HID_GET_REPORT", "INVALID_ID_ACCEPTED=" + accepted + flags(), -1);
+                        } else if (bufferSize != 0 && bufferSize < value.length) {
+                            boolean accepted = profile.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_PARAM);
+                            Diagnostics.event("HID_GET_REPORT", "INVALID_PARAM_ACCEPTED=" + accepted + flags(), -1);
+                        } else {
+                            boolean accepted = profile.replyReport(device, type, id, value);
+                            Diagnostics.event("HID_GET_REPORT", "REPLY_ACCEPTED=" + accepted + " SIZE=" + value.length + flags(), -1);
+                        }
+                        return;
+                    }
+                    // Preserve the original standard profile reply behavior.
                     if (type == BluetoothHidDevice.REPORT_TYPE_INPUT
                             && (report == HidReports.KEYBOARD || report == HidReports.CONSUMER)) {
                         byte[] zeros = new byte[report == HidReports.KEYBOARD ? 8 : 2];
@@ -421,9 +516,24 @@ public final class HidBackend implements RemoteBackend {
         @Override public void onSetReport(BluetoothDevice device, byte type, byte id, byte[] data) {
             synchronized (HidBackend.this) {
                 if (closed) return;
-                // Diagnostics only: this build intentionally does not alter descriptor/reply semantics.
                 traceControl(device, "SET_REPORT", "TYPE=" + (type & 255) + " ID=" + (id & 255)
-                        + " SIZE=" + (data == null ? -1 : data.length) + " OBSERVE_ONLY");
+                        + " SIZE=" + (data == null ? -1 : data.length));
+                if (mode == HidReports.Mode.STANDARD || pendingMode != null || profile == null || !registered)
+                    return; // Preserve original standard-profile behavior.
+                byte result = BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID;
+                if (type == BluetoothHidDevice.REPORT_TYPE_OUTPUT
+                        && HidReports.keyboardOutput(mode, reportMode, id & 255)) {
+                    if (data != null && data.length == 1) {
+                        keyboardLeds = (byte) (data[0] & 0x1f);
+                        result = BluetoothHidDevice.ERROR_RSP_SUCCESS;
+                    } else result = BluetoothHidDevice.ERROR_RSP_INVALID_PARAM;
+                }
+                try {
+                    boolean accepted = profile.reportError(device, result);
+                    Diagnostics.event("HID_SET_REPORT", "RESULT=" + (result & 255) + " ACCEPTED=" + accepted + flags(), -1);
+                } catch (RuntimeException error) {
+                    Diagnostics.event("HID_SET_REPORT", "ERROR" + flags(), -1);
+                }
             }
         }
         @Override public void onInterruptData(BluetoothDevice device, byte id, byte[] data) {
@@ -431,6 +541,11 @@ public final class HidBackend implements RemoteBackend {
                 if (closed) return;
                 traceControl(device, "INTERRUPT_DATA", "ID=" + (id & 255)
                         + " SIZE=" + (data == null ? -1 : data.length));
+                if (pendingMode == null && registered && HidReports.keyboardOutput(mode, reportMode, id & 255)
+                        && data != null && data.length == 1) {
+                    keyboardLeds = (byte) (data[0] & 0x1f);
+                    Diagnostics.event("HID_OUTPUT", "LED_REPORT_ACCEPTED" + flags(), -1);
+                }
             }
         }
         @Override public void onVirtualCableUnplug(BluetoothDevice device) {
@@ -452,6 +567,8 @@ public final class HidBackend implements RemoteBackend {
         @Override public void onServiceDisconnected(int id) {
             synchronized (HidBackend.this) {
                 traceEnded("PROFILE_SERVICE_LOST");
+                switchHandler.removeCallbacks(switchTimeout);
+                if (pendingMode != null) { mode = pendingMode; pendingMode = null; }
                 profile = null; host = null; registered = false; registering = false; requesting = false;
                 if (!closed) update("HID service lost · Retry", "SERVICE_LOST");
             }
@@ -466,7 +583,7 @@ public final class HidBackend implements RemoteBackend {
             status.accept(checkState());
             return;
         }
-        if (requesting || registering) return;
+        if (requesting || registering || pendingMode != null) return;
         try {
             if (adapter == null || !adapter.isEnabled()) { update("Enable Bluetooth first", "ADAPTER_OFF"); return; }
             if (profile != null) {
@@ -485,13 +602,25 @@ public final class HidBackend implements RemoteBackend {
         }
     }
     private void register() {
-        if (profile == null || registering || registered || closed || !foreground) return;
+        if (profile == null || registering || registered || pendingMode != null || closed || !foreground) return;
         registerStart = Diagnostics.now();
         try {
             registering = true;
+            byte[] descriptor = HidReports.descriptor(mode);
+            byte subclass = mode == HidReports.Mode.GAMEPAD
+                    ? BluetoothHidDevice.SUBCLASS2_GAMEPAD : BluetoothHidDevice.SUBCLASS1_KEYBOARD;
+            String name = mode == HidReports.Mode.STANDARD ? "REmote Watch"
+                    : "REmote Watch " + mode.label;
+            String description = switch (mode) {
+                case STANDARD -> "Keyboard and media remote";
+                case KEYBOARD_ONLY -> "Keyboard remote";
+                case BOOT_KEYBOARD -> "Boot keyboard remote";
+                case GAMEPAD -> "Gamepad remote";
+            };
+            Diagnostics.event("HID_PROFILE", "REGISTER PROFILE=" + mode.name()
+                    + " SUBCLASS=" + (subclass & 255) + " DESCRIPTOR_BYTES=" + descriptor.length, -1);
             BluetoothHidDeviceAppSdpSettings sdp = new BluetoothHidDeviceAppSdpSettings(
-                    "REmote Watch", "Keyboard and media remote", "REmote Watch",
-                    BluetoothHidDevice.SUBCLASS1_KEYBOARD, HidReports.descriptor());
+                    name, description, "REmote Watch", subclass, descriptor);
             if (!profile.registerApp(sdp, null, null, context.getMainExecutor(), callback)) {
                 registering = false;
                 update("HID registration rejected", "REGISTER_REJECTED");
@@ -509,7 +638,7 @@ public final class HidBackend implements RemoteBackend {
     }
     public synchronized void connect(BluetoothDevice selected) throws IOException {
         Diagnostics.event("HID_CONNECT", "REQUEST", -1);
-        if (!foreground || !registered || profile == null) {
+        if (!foreground || !registered || pendingMode != null || profile == null) {
             Diagnostics.event("HID_CONNECT", "NOT_REGISTERED", -1);
             throw new IOException("HID not ready. Retry.");
         }
@@ -525,7 +654,7 @@ public final class HidBackend implements RemoteBackend {
             host = selected;
             traceConnected(selected, "ALREADY_CONNECTED");
             tracePeerMetadata(selected);
-            update("HID connected", "ALREADY_CONNECTED");
+            update(connectedStatus(), "ALREADY_CONNECTED");
             return;
         }
         if (attemptStarted >= 0) traceEnded("NEW_CONNECT_REQUEST");
@@ -561,6 +690,7 @@ public final class HidBackend implements RemoteBackend {
     }
     public synchronized void close() {
         traceEnded("BACKEND_CLOSED");
+        switchHandler.removeCallbacks(switchTimeout);
         closed = true;
         foreground = false;
         if (receiverRegistered) {
@@ -579,21 +709,22 @@ public final class HidBackend implements RemoteBackend {
         Diagnostics.event("HID", "CLOSED", -1);
     }
     @Override public String name() { return "Bluetooth HID"; }
-    @Override public Set<RemoteKey> capabilities() { return EnumSet.allOf(RemoteKey.class); }
+    @Override public synchronized Set<RemoteKey> capabilities() { return mode.capabilities(); }
     @Override public synchronized void ping() throws IOException {
         if (closed || !foreground || !registered || host == null || profile == null) {
             Diagnostics.event("HID_KEY_BLOCKED", "CLOSED=" + closed + " HOST_PRESENT=" + (host != null)
                     + " PROFILE_PRESENT=" + (profile != null) + flags(), -1);
             throw new IOException("HID host not connected.");
         }
-        if (!reportMode) {
+        if (!reportMode && !mode.supportsBoot()) {
             Diagnostics.event("HID_KEY_BLOCKED", "BOOT_MODE" + flags(), -1);
             throw new IOException("Host selected unsupported HID boot mode.");
         }
     }
     @Override public synchronized void press(RemoteKey key) throws Exception {
         ping();
-        HidReports.Report report = HidReports.forKey(key);
+        if (!mode.capabilities().contains(key)) throw new IOException("Key unavailable in this HID profile.");
+        HidReports.Report report = HidReports.forKey(mode, reportMode, key);
         BluetoothHidDevice current = profile;
         BluetoothDevice target = host;
         if (!current.sendReport(target, report.id, report.press)) {

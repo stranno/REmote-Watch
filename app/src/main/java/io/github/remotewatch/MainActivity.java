@@ -10,6 +10,7 @@ import android.os.Build;
 import io.github.remotewatch.bluetooth.HidBackend;
 import io.github.remotewatch.bluetooth.BluetoothHostDiscovery;
 import io.github.remotewatch.core.Diagnostics;
+import io.github.remotewatch.core.HidReports;
 import io.github.remotewatch.firetv.FireTvDiscovery;
 import java.util.List;
 import android.app.AlertDialog;
@@ -39,7 +40,6 @@ import io.github.remotewatch.firetv.DeviceStore;
 import io.github.remotewatch.firetv.FireTvBackend;
 import io.github.remotewatch.firetv.WifiSession;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -75,6 +75,7 @@ public final class MainActivity extends Activity {
     };
     private RemoteBackend backend;
     private HidBackend hid;
+    private HidReports.Mode hidMode = HidReports.Mode.STANDARD;
     private static final int BT_CONNECT = 21, BT_ADVERTISE = 22, BT_VISIBLE_RESULT = 23, BT_SCAN = 24;
     private BluetoothHostDiscovery hostDiscovery;
     private static final int BT_VISIBLE_SECONDS = 120;
@@ -89,6 +90,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
         Diagnostics.enable(getPreferences(MODE_PRIVATE).getBoolean("dbg", true));
+        hidMode = HidReports.Mode.fromPreference(getPreferences(MODE_PRIVATE).getString("hid_mode", "STANDARD"));
         Diagnostics.event("APP", "START", -1);
         store = new DeviceStore(getApplicationContext());
         wifi = new WifiSession(getApplicationContext());
@@ -185,6 +187,7 @@ public final class MainActivity extends Activity {
     }
 
     private void key(LinearLayout row, String text, String description, RemoteKey action, boolean primary) {
+        if (backend instanceof HidBackend && !keys.contains(action)) return;
         Button b = button(text, description, primary, () -> send(action));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(46), dp(46));
         lp.setMargins(dp(2), dp(2), dp(2), dp(2));
@@ -237,7 +240,8 @@ public final class MainActivity extends Activity {
         key(bottom, "↶", "Back", RemoteKey.BACK, false);
         key(bottom, "⌂", "Home", RemoteKey.HOME, false);
         key(bottom, "☰", "Options", RemoteKey.MENU, false);
-        key(row(), "⏯", "Play or pause", RemoteKey.PLAY_PAUSE, false);
+        if (!(backend instanceof HidBackend) || keys.contains(RemoteKey.PLAY_PAUSE))
+            key(row(), "⏯", "Play or pause", RemoteKey.PLAY_PAUSE, false);
         if (keys.contains(RemoteKey.VOLUME_UP)) {
             LinearLayout volume = row();
             key(volume, "−", "Volume down", RemoteKey.VOLUME_DOWN, false);
@@ -345,13 +349,19 @@ public final class MainActivity extends Activity {
         visibilityPermissionAsked = false;
         if (hid != null) hid.close();
         if (!debugWifi) wifi.releaseIdle();
-        hid = new HidBackend(this, message -> runOnUiThread(() -> {
+        hid = new HidBackend(this, hidMode, message -> runOnUiThread(() -> {
             if (hid != null && backend == hid && !isDestroyed() && !busy) setStatus(message);
         }));
         backend = hid;
-        keys = EnumSet.allOf(RemoteKey.class);
+        renderHid("Experimental · registering…");
+        hid.open();
+    }
+
+    private void renderHid(String message) {
+        keys = hidMode.capabilities();
         screen("Bluetooth HID");
-        addStatus("Experimental · registering…");
+        addStatus(message);
+        fullButton("Profile: " + hidMode.label, this::chooseHidMode);
         addControls();
         fullButton("Make discoverable", this::makeDiscoverable);
         fullButton("Scan Bluetooth hosts", this::scanBluetoothHosts);
@@ -367,7 +377,32 @@ public final class MainActivity extends Activity {
         fullButton("Retry HID", this::enterHid);
         fullButton("Return to Fire TV", this::leaveHid);
         fullButton("DBG", this::showDebug);
-        hid.open();
+    }
+
+    private void chooseHidMode() {
+        if (busy || hid == null || discoverablePending) return;
+        HidReports.Mode[] modes = HidReports.Mode.values();
+        String[] names = new String[modes.length];
+        for (int i = 0; i < modes.length; i++) names[i] = modes[i].label;
+        new AlertDialog.Builder(this).setTitle("HID profile")
+                .setSingleChoiceItems(names, hidMode.ordinal(), (dialog, index) -> {
+                    dialog.dismiss();
+                    HidReports.Mode next = modes[index];
+                    if (next == hidMode) return;
+                    cancelHostScan();
+                    endPairingWindow();
+                    try {
+                        hid.selectMode(next);
+                        hidMode = next;
+                        getPreferences(MODE_PRIVATE).edit().putString("hid_mode", next.name()).apply();
+                        renderHid(hid.checkState());
+                    } catch (java.io.IOException error) {
+                        setStatus(error.getMessage());
+                    } catch (RuntimeException error) {
+                        Diagnostics.failure("HID_PROFILE", error, Diagnostics.now());
+                        setStatus("Profile switch failed · Retry HID");
+                    }
+                }).setNegativeButton("Cancel", null).show();
     }
 
     private void leaveHid() {
@@ -458,6 +493,7 @@ public final class MainActivity extends Activity {
 
     private void scanBluetoothHosts() {
         if (busy || hid == null) return;
+        if (!hid.isRegistered()) { setStatus("Wait for HID ready or Retry HID."); return; }
         if (hid.hasConnectedHost()) {
             setStatus("Disconnect HID host first (do not unpair).");
             return;
