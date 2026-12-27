@@ -15,16 +15,6 @@ public final class RemoteUiLogicTest {
         assertNull(DialGeometry.hit(120, 0, 100));
         assertNull(DialGeometry.hit(0, 0, 0));
     }
-    @Test public void preserveSystemEdgesAndRejectDiagonals() {
-        assertTrue(CardSwipe.interior(100, 100, 200, 200, 24, true));
-        assertFalse("screen edge", CardSwipe.interior(12, 100, 200, 200, 24, true));
-        assertFalse("round rim", CardSwipe.interior(30, 30, 200, 200, 24, true));
-        assertEquals(CardSwipe.Direction.UP, CardSwipe.direction(8, -50, 36, true));
-        assertEquals(CardSwipe.Direction.LEFT, CardSwipe.direction(-50, 8, 36, true));
-        assertNull(CardSwipe.direction(40, 40, 36, true));
-        assertNull(CardSwipe.direction(10, -60, 36, false));
-        assertNull(CardSwipe.direction(10, 0, 36, true));
-    }
     @Test public void rotaryDetentsAreSignedAndBounded() {
         RotarySteps queue = new RotarySteps();
         queue.add(.5f);
@@ -52,7 +42,14 @@ public final class RemoteUiLogicTest {
         assertTrue(AppShortcut.validTarget("https://example.com/tv", true));
         assertFalse("file scheme", AppShortcut.validTarget("file:///data/local", true));
         assertFalse("intent scheme", AppShortcut.validTarget("intent:#Intent;end", true));
-        assertEquals("market://launch?id=relay.app", AppShortcut.googleLink("relay.app"));
+        assertTrue(AppShortcut.validTarget("netflix://", true));
+        assertTrue(AppShortcut.validTarget("vnd.youtube://", true));
+        assertFalse("empty HTTP", AppShortcut.validTarget("http://", true));
+        assertFalse("empty file scheme", AppShortcut.validTarget("file://", true));
+        assertFalse("empty intent scheme", AppShortcut.validTarget("intent://", true));
+        assertEquals("https://play.google.com/apps/launch?id=relay.app", AppShortcut.googleLink("relay.app"));
+        assertEquals("netflix://", AppShortcut.googleLink("netflix://"));
+        assertEquals("market://launch?id=relay.app", AppShortcut.googleLink("market://launch?id=relay.app"));
         assertEquals("https://example.com/tv", AppShortcut.googleLink("https://example.com/tv"));
     }
 }

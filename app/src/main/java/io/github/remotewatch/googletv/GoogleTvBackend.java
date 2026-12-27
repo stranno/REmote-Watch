@@ -55,8 +55,32 @@ public final class GoogleTvBackend implements RemoteBackend {
         if (!AppShortcut.validTarget(target, true)) throw new IOException("Invalid app ID or link.");
         Session s = connected();
         if ((s.features & GoogleTvWire.APP_LINK) == 0) throw new IOException("TV does not advertise app launch.");
-        try { s.send(GoogleTvWire.launchApp(target)); }
-        catch (IOException e) { s.close(); throw e; }
+        LaunchObservation observation = new LaunchObservation();
+        s.launchObservation = observation;
+        long start = Diagnostics.now();
+        try {
+            Diagnostics.event("GTV_APP", AppShortcut.packageId(target) ? "PLAY_HTTPS" : "DEEP_LINK", -1);
+            try { s.send(GoogleTvWire.launchApp(target)); }
+            catch (IOException e) { s.close(); throw e; }
+            // There is no positive app-open acknowledgement in Remote v2.
+            // A short bounded observation catches explicit remote errors without retrying.
+            if (observation.rejected.await(650, TimeUnit.MILLISECONDS)) {
+                Diagnostics.event("GTV_APP", "REJECTED_" + observation.code, Diagnostics.now() - start);
+                throw new IOException("TV rejected app link (code " + observation.code + ").");
+            }
+            Diagnostics.event("GTV_APP", "SENT_NO_ACK", Diagnostics.now() - start);
+        } finally {
+            s.launchObservation = null;
+        }
+    }
+
+    private static final class LaunchObservation {
+        final CountDownLatch rejected = new CountDownLatch(1);
+        volatile long code;
+        void reject(long code) {
+            this.code = code;
+            rejected.countDown();
+        }
     }
     private Session connected() throws Exception {
         final long attempt;
@@ -111,6 +135,7 @@ public final class GoogleTvBackend implements RemoteBackend {
         final SessionShutdown shutdown = new SessionShutdown(started, this::closeTransport);
         volatile boolean remoteStarted;
         volatile int features;
+        volatile LaunchObservation launchObservation;
         final Object outputLock = new Object();
         Session(Network network, SSLSocket socket) { this.network = network; this.socket = socket; }
         boolean ready() { return !shutdown.isClosed() && remoteStarted && (features & GoogleTvWire.KEY) != 0; }
@@ -136,7 +161,18 @@ public final class GoogleTvBackend implements RemoteBackend {
                         send(GoogleTvWire.pong(id));
                     }
                     if (GoogleTvWire.field(f, 40) != null) { remoteStarted = true; started.countDown(); }
-                    if (GoogleTvWire.field(f, 3) != null) Diagnostics.event("GTV_REMOTE", "SERVER_ERROR", -1);
+                    if (GoogleTvWire.field(f, 3) != null) {
+                        List<GoogleTvWire.Field> error = GoogleTvWire.parse(GoogleTvWire.nested(f, 3));
+                        long code = GoogleTvWire.number(error, 1);
+                        Diagnostics.event("GTV_REMOTE", "SERVER_ERROR_" + code, -1);
+                        LaunchObservation pending = launchObservation;
+                        // A single worker owns app/key commands. Match the offending message when supplied.
+                        GoogleTvWire.Field offending = GoogleTvWire.field(error, 2);
+                        if (pending != null && (offending == null || (offending.bytes != null
+                                && GoogleTvWire.field(GoogleTvWire.parse(offending.bytes), 90) != null))) {
+                            pending.reject(code);
+                        }
+                    }
                 }
             } catch (Exception error) {
                 if (!shutdown.isClosed()) Diagnostics.event("GTV_REMOTE", error instanceof SocketTimeoutException

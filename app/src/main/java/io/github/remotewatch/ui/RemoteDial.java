@@ -28,16 +28,18 @@ public final class RemoteDial extends View {
     private final Path[] slices = new Path[8];
     private final Set<RemoteKey> keys;
     private final Consumer<RemoteKey> send;
+    private final Runnable cards;
     private final ExploreByTouchHelper accessibility;
     private final int slop;
     private float cx, cy, radius, downX, downY;
     private RemoteKey pressed;
     private boolean moved;
 
-    public RemoteDial(Context context, Set<RemoteKey> keys, Consumer<RemoteKey> send) {
+    public RemoteDial(Context context, Set<RemoteKey> keys, Consumer<RemoteKey> send, Runnable cards) {
         super(context);
         this.keys = EnumSet.copyOf(keys);
         this.send = send;
+        this.cards = cards;
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
         for (int i = 0; i < slices.length; i++) slices[i] = new Path();
         setFocusable(true);
@@ -46,10 +48,10 @@ public final class RemoteDial extends View {
         accessibility = new ExploreByTouchHelper(this) {
             @Override protected int getVirtualViewAt(float x, float y) {
                 RemoteKey key = hit(x, y);
-                return key == null || !RemoteDial.this.keys.contains(key) ? INVALID_ID : key.ordinal();
+                return key == null || !hasAction(key) ? INVALID_ID : key.ordinal();
             }
             @Override protected void getVisibleVirtualViews(List<Integer> ids) {
-                for (RemoteKey key : DialGeometry.RING) if (RemoteDial.this.keys.contains(key)) ids.add(key.ordinal());
+                for (RemoteKey key : DialGeometry.RING) if (hasAction(key)) ids.add(key.ordinal());
                 if (RemoteDial.this.keys.contains(RemoteKey.OK)) ids.add(RemoteKey.OK.ordinal());
             }
             @Override protected void onPopulateNodeForVirtualView(int id, AccessibilityNodeInfoCompat node) {
@@ -64,9 +66,9 @@ public final class RemoteDial extends View {
             @Override protected boolean onPerformActionForVirtualView(int id, int action, android.os.Bundle arguments) {
                 if (action != AccessibilityNodeInfo.ACTION_CLICK || !isEnabled()) return false;
                 RemoteKey key = RemoteKey.values()[id];
-                if (!RemoteDial.this.keys.contains(key)) return false;
-                send.accept(key);
+                if (!hasAction(key)) return false;
                 sendEventForVirtualView(id, android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED);
+                dispatch(key);
                 return true;
             }
         };
@@ -78,16 +80,24 @@ public final class RemoteDial extends View {
     private static String symbol(RemoteKey key) {
         return switch (key) {
             case UP -> "▲"; case DOWN -> "▼"; case LEFT -> "◀"; case RIGHT -> "▶";
-            case OK -> "OK"; case BACK -> "↶"; case HOME -> "⌂"; case MENU -> "☰";
+            case OK -> "OK"; case BACK -> "↶"; case HOME -> "⌂"; case MENU -> "▦";
             case PLAY_PAUSE -> "⏯"; default -> "";
         };
     }
     private static String description(RemoteKey key) {
         return switch (key) {
             case UP -> "Up"; case DOWN -> "Down"; case LEFT -> "Left"; case RIGHT -> "Right";
-            case OK -> "Select"; case BACK -> "Back"; case HOME -> "Home"; case MENU -> "TV options";
+            case OK -> "Select"; case BACK -> "Back"; case HOME -> "Home"; case MENU -> "Open remote cards";
             case PLAY_PAUSE -> "Play or pause"; default -> key.name();
         };
+    }
+    private boolean hasAction(RemoteKey key) {
+        return key == RemoteKey.MENU || keys.contains(key);
+    }
+    private void dispatch(RemoteKey key) {
+        // This visible sector is strictly local; TV's MENU remains on the media card.
+        if (key == RemoteKey.MENU) cards.run();
+        else send.accept(key);
     }
     private int index(RemoteKey key) {
         for (int i = 0; i < DialGeometry.RING.length; i++) if (DialGeometry.RING[i] == key) return i;
@@ -132,14 +142,14 @@ public final class RemoteDial extends View {
         paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         for (int i = 0; i < slices.length; i++) {
             RemoteKey key = DialGeometry.RING[i];
-            paint.setColor(pressed == key ? ACCENT : (i % 2 == 0 ? PAD : AUX));
+            paint.setColor(pressed == key ? ACCENT : key == RemoteKey.MENU ? 0xff31535d : (i % 2 == 0 ? PAD : AUX));
             canvas.drawPath(slices[i], paint);
             double angle = Math.toRadians(i * 45);
             float iconRadius = radius * ((key == RemoteKey.UP || key == RemoteKey.DOWN) ? .57f : .68f);
             float x = cx + (float)Math.cos(angle) * iconRadius;
             float y = cy + (float)Math.sin(angle) * iconRadius;
             paint.setTextSize(dp(i % 2 == 0 ? 20 : 19));
-            paint.setColor(pressed == key ? BG : isEnabled() && keys.contains(key) ? Color.WHITE : 0xff819098);
+            paint.setColor(pressed == key ? BG : isEnabled() && hasAction(key) ? Color.WHITE : 0xff819098);
             canvas.drawText(symbol(key), x, y - (paint.ascent()+paint.descent())/2, paint);
         }
         paint.setColor(isEnabled() ? ACCENT : 0xff49867e);
@@ -181,10 +191,10 @@ public final class RemoteDial extends View {
                 RemoteKey key = pressed;
                 pressed = null;
                 if (!moved && Math.hypot(event.getX()-downX, event.getY()-downY) <= slop
-                        && isEnabled() && key != null && key == hit(event.getX(), event.getY()) && keys.contains(key)) {
+                        && isEnabled() && key != null && key == hit(event.getX(), event.getY()) && hasAction(key)) {
                     performClick();
-                    send.accept(key);
                     accessibility.sendEventForVirtualView(key.ordinal(), android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED);
+                    dispatch(key);
                 }
             }
         }

@@ -36,8 +36,24 @@ public class GoogleTvWireTest {
         assertTrue((GoogleTvWire.FEATURES & GoogleTvWire.APP_LINK) != 0);
         List<GoogleTvWire.Field> fields = GoogleTvWire.parse(GoogleTvWire.launchApp("relay.app"));
         List<GoogleTvWire.Field> nested = GoogleTvWire.parse(GoogleTvWire.nested(fields, 90));
-        assertEquals("market://launch?id=relay.app", new String(GoogleTvWire.nested(nested, 1),
+        assertEquals("https://play.google.com/apps/launch?id=relay.app", new String(GoogleTvWire.nested(nested, 1),
                 java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals("com.android.vending", new String(GoogleTvWire.nested(nested, 2),
+                java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(1, GoogleTvWire.number(nested, 3));
+    }
+    @Test public void publisherLinksRemainDirect() throws Exception {
+        List<GoogleTvWire.Field> netflix = GoogleTvWire.parse(GoogleTvWire.nested(
+                GoogleTvWire.parse(GoogleTvWire.launchApp("netflix://")), 90));
+        assertEquals("netflix://", new String(GoogleTvWire.nested(netflix, 1),
+                java.nio.charset.StandardCharsets.UTF_8));
+        assertNull(GoogleTvWire.field(netflix, 2));
+        assertNull(GoogleTvWire.field(netflix, 3));
+        List<GoogleTvWire.Field> prime = GoogleTvWire.parse(GoogleTvWire.nested(
+                GoogleTvWire.parse(GoogleTvWire.launchApp("https://app.primevideo.com")), 90));
+        assertEquals("com.amazon.amazonvideo.livingroom", new String(GoogleTvWire.nested(prime, 2),
+                java.nio.charset.StandardCharsets.UTF_8));
+        assertNull(GoogleTvWire.field(prime, 3));
     }
     @Test public void framingSupportsMultipleAndLargeMessages() throws Exception {
         byte[] first = GoogleTvWire.press(RemoteKey.UP), second = new byte[300];

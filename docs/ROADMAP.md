@@ -220,3 +220,22 @@ Amazon Fire TV Stick (including older Fire OS), TCL Google TV, and Relay.
   and launch on Fire TV, packet delivery and actual launch on TCL Google TV.
 - Future optional first-party Relay URI (relay://open) for reliable direct
   launch when Google TV resolves the app's custom deep link.
+
+
+## v0.1.4.1 — Tap navigation and Google TV app launching
+- On Galaxy Watch7, system navigation intercepted interior horizontal swipes.
+  Replace gesture interception with a local Cards sector and accessible 2x2
+  picker. Keep TV Options in Media; preserve rotary volume and native Back.
+- Existing Google TV package pins now use https://play.google.com/apps/launch?id=...
+  with explicit resolver package com.android.vending and store-page fallback.
+  Direct publisher links remain supported; add optional Netflix, YouTube and
+  Prime presets. Protocol reference: sonalder-darlene/libremote-android-tv,
+  PROTOCOL.md (app link fields 1-4); Home Assistant Android TV Remote
+  integration (publisher links).
+- Report explicit remote rejection codes in DBG, with a bounded 650 ms
+  observation for launches only; a write without an error does not prove the
+  app opened. No new TV-side component or automatic replay.
+- Hardware acceptance: tap Cards and all four pages; confirm system swipes
+  remain native; try a publisher link first, then an existing Relay package
+  pin on TCL with Projectivy. Firmware compatibility not assumed.
+- Keep signing key, saved devices, pins, pairing and network policy unchanged.

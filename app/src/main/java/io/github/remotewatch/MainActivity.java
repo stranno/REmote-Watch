@@ -29,9 +29,7 @@ import android.widget.FrameLayout;
 import android.text.TextUtils;
 import io.github.remotewatch.core.AppShortcut;
 import io.github.remotewatch.core.RotarySteps;
-import io.github.remotewatch.core.CardSwipe;
 import io.github.remotewatch.firetv.ShortcutStore;
-import io.github.remotewatch.ui.CardHost;
 import io.github.remotewatch.ui.RemoteDial;
 import android.view.View;
 import android.view.WindowManager;
@@ -72,7 +70,7 @@ public final class MainActivity extends Activity {
     private TextView status;
     private String statusMessage = "Ready";
     private RemoteDial dial;
-    private enum Page { SETUP, REMOTE, MEDIA, APPS, DEVICES, SETTINGS }
+    private enum Page { SETUP, REMOTE, CARDS, MEDIA, APPS, DEVICES, SETTINGS }
     private Page page = Page.SETUP;
     private ShortcutStore shortcuts;
     private final RotarySteps rotary = new RotarySteps();
@@ -144,20 +142,16 @@ public final class MainActivity extends Activity {
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(dp(18), dp(20), dp(18), dp(24));
+        if (page == Page.CARDS) content.setPadding(dp(24), dp(12), dp(24), dp(10));
+        else content.setPadding(dp(18), dp(20), dp(18), dp(24));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        if (page == Page.SETUP) setContentView(scroll);
-        else {
-            CardHost host = new CardHost(this, false, ignored -> { if (!busy) showRemote(); });
-            host.setBackgroundColor(BG);
-            host.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
-            setContentView(host);
-        }
+        // Do not compete with Wear OS swipe-to-dismiss: all page changes are taps.
+        setContentView(scroll);
         TextView heading = label(title, 14, ACCENT);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         content.addView(heading, new LinearLayout.LayoutParams(-1, -2));
         if (page != Page.SETUP) {
-            heading.setMinHeight(dp(34));
+            heading.setMinHeight(dp(page == Page.CARDS ? 28 : 34));
             heading.setContentDescription(title + " · Return to remote");
             heading.setOnClickListener(v -> { if (!busy) showRemote(); });
         }
@@ -183,17 +177,17 @@ public final class MainActivity extends Activity {
         statusMessage = text;
         if (status != null) {
             status.setText(page == Page.REMOTE ? compactStatus(text) : text);
-            if (page == Page.REMOTE) status.setContentDescription(text + " · Open cards");
+            if (page == Page.REMOTE) status.setContentDescription(text + " · Show status");
         }
     }
 
     private String compactStatus(String value) {
-        if (value.startsWith("Selected")) return "⋯ Ready";
-        if (value.startsWith("Socket sent · ")) return "⋯ " + value.substring("Socket sent · ".length());
-        if (value.startsWith("Sent · ")) return "⋯ " + value.substring("Sent · ".length());
-        if (value.startsWith("Connected")) return "⋯ Connected";
-        if (value.startsWith("Sending")) return "⋯ Sending…";
-        return "⋯ " + value;
+        if (value.startsWith("Selected")) return "Ready";
+        if (value.startsWith("Socket sent · ")) return value.substring("Socket sent · ".length());
+        if (value.startsWith("Sent · ")) return value.substring("Sent · ".length());
+        if (value.startsWith("Connected")) return "Connected";
+        if (value.startsWith("Sending")) return "Sending…";
+        return value;
     }
 
     private RippleDrawable surface(int fill, int radius) {
@@ -258,9 +252,9 @@ public final class MainActivity extends Activity {
         page = Page.REMOTE;
         buttons.clear();
         content = null;
-        CardHost host = new CardHost(this, true, this::openCard);
+        FrameLayout host = new FrameLayout(this);
         host.setBackgroundColor(BG);
-        dial = new RemoteDial(this, keys, this::send);
+        dial = new RemoteDial(this, keys, this::send, this::showCards);
         dial.setEnabled(!busy);
         host.addView(dial, new FrameLayout.LayoutParams(-1, -1));
 
@@ -283,8 +277,8 @@ public final class MainActivity extends Activity {
         status.setEllipsize(TextUtils.TruncateAt.END);
         status.setPadding(dp(3), 0, dp(3), 0);
         status.setBackground(surface(BG, 12));
-        status.setContentDescription(statusMessage + " · Open cards");
-        status.setOnClickListener(v -> { if (!busy) showCardPicker(); });
+        status.setContentDescription(statusMessage + " · Show status");
+        status.setOnClickListener(v -> { if (!busy) showLastStatus(); });
         FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(width, dp(22), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         bottom.bottomMargin = dp(4);
         host.addView(status, bottom);
@@ -292,30 +286,31 @@ public final class MainActivity extends Activity {
         dial.requestFocus();
     }
 
-    private void openCard(CardSwipe.Direction direction) {
-        if (busy || device == null) return;
-        rotary.clear();
-        switch (direction) {
-            case RIGHT -> showMediaCard();
-            case LEFT -> showAppsCard();
-            case DOWN -> showDevicesCard();
-            case UP -> showSettings();
-        }
+    private void showLastStatus() {
+        new AlertDialog.Builder(this).setTitle("Status").setMessage(statusMessage)
+                .setPositiveButton("Close", null).show();
     }
 
-    private void showCardPicker() {
-        new AlertDialog.Builder(this).setTitle("Remote cards")
-                .setItems(new String[]{"Media", "Apps", "My devices", "Settings", "Last status"}, (dialog, i) -> {
-                    if (busy || device == null) return;
-                    switch (i) {
-                        case 0 -> showMediaCard();
-                        case 1 -> showAppsCard();
-                        case 2 -> showDevicesCard();
-                        case 3 -> showSettings();
-                        case 4 -> new AlertDialog.Builder(this).setTitle("Status").setMessage(statusMessage)
-                                .setPositiveButton("Close", null).show();
-                    }
-                }).setNegativeButton("Close", null).show();
+    /** The prominent grid sector replaces unreliable in-app swipe gestures. */
+    private void showCards() {
+        if (busy || device == null) return;
+        rotary.clear();
+        page = Page.CARDS;
+        screen("‹ Cards");
+        LinearLayout first = row();
+        cardButton(first, "Media", this::showMediaCard);
+        cardButton(first, "Apps", this::showAppsCard);
+        LinearLayout second = row();
+        cardButton(second, "My TVs", this::showDevicesCard);
+        cardButton(second, "Settings", this::showSettings);
+    }
+
+    private void cardButton(LinearLayout row, String title, Runnable click) {
+        Button item = button(title, title, false, click);
+        item.setTextSize(13);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        lp.setMargins(dp(2), dp(3), dp(2), dp(3));
+        row.addView(item, lp);
     }
 
     private void showMediaCard() {
@@ -420,14 +415,25 @@ public final class MainActivity extends Activity {
 
     private void addShortcut() {
         if (device == null) return;
-        String custom = device.kind() == DeviceStore.Kind.GOOGLE_TV ? "Enter ID or link…" : "Enter package ID…";
+        boolean google = device.kind() == DeviceStore.Kind.GOOGLE_TV;
+        List<AppShortcut> presets = new ArrayList<>();
+        presets.add(new AppShortcut("Relay", "relay.app"));
+        presets.add(new AppShortcut("Kodi", "org.xbmc.kodi"));
+        presets.add(new AppShortcut("Stremio", "com.stremio.one"));
+        if (google) {
+            // Explicit app-supported schemes are independent of Play Store package launching.
+            presets.add(new AppShortcut("Netflix · link", "netflix://"));
+            presets.add(new AppShortcut("YouTube · link", "vnd.youtube://"));
+            presets.add(new AppShortcut("Prime Video · link", "https://app.primevideo.com"));
+        }
+        String[] labels = new String[presets.size() + 1];
+        for (int i = 0; i < presets.size(); i++) labels[i] = presets.get(i).label();
+        labels[presets.size()] = google ? "Enter ID or link…" : "Enter package ID…";
         new AlertDialog.Builder(this).setTitle("Pin an app")
-                .setItems(new String[]{"Relay", "Kodi", "Stremio", custom}, (dialog, i) -> {
+                .setItems(labels, (dialog, i) -> {
                     if (device == null || busy) return;
-                    if (i == 0) pinShortcut(new AppShortcut("Relay", "relay.app"));
-                    else if (i == 1) pinShortcut(new AppShortcut("Kodi", "org.xbmc.kodi"));
-                    else if (i == 2) pinShortcut(new AppShortcut("Stremio", "com.stremio.one"));
-                    else enterShortcut();
+                    if (i == presets.size()) enterShortcut();
+                    else pinShortcut(presets.get(i));
                 }).setNegativeButton("Cancel", null).show();
     }
 
@@ -499,7 +505,8 @@ public final class MainActivity extends Activity {
             target.launchApp(app.target());
             Diagnostics.event("APP_LAUNCH", "SENT", -1);
             return true;
-        }, ignored -> setStatus("Launch request sent"));
+        }, ignored -> setStatus(target instanceof GoogleTvBackend
+                ? "Sent · check TV (no launch ACK)" : "Launch request sent"));
     }
 
     private void showDeviceSettings() {

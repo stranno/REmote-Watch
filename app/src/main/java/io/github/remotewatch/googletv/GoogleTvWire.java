@@ -159,7 +159,17 @@ final class GoogleTvWire {
         return new Builder().nested(9, new Builder().number(1, id)).build();
     }
     static byte[] launchApp(String target) {
-        return new Builder().nested(90, new Builder().text(1, AppShortcut.googleLink(target))).build();
+        // Remote Service also accepts resolver package (field 2) and store-page fallback
+        // (field 3). The old market://launch route stopped resolving on newer Google Play.
+        // Protocol reference: sonalder-darlene/libremote-android-tv PROTOCOL.md.
+        Builder request = new Builder().text(1, AppShortcut.googleLink(target));
+        if (AppShortcut.packageId(target)) {
+            request.text(2, "com.android.vending").number(3, 1);
+        } else if ("https://app.primevideo.com".equals(target)) {
+            // Restrict this known HTTPS link to Prime Video rather than the TV browser.
+            request.text(2, "com.amazon.amazonvideo.livingroom");
+        }
+        return new Builder().nested(90, request).build();
     }
     static byte[] press(RemoteKey key) {
         int code = switch (key) {

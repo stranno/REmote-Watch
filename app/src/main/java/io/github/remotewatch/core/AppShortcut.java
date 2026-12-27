@@ -18,18 +18,26 @@ public record AppShortcut(String label, String target) {
     public static boolean validTarget(String value, boolean links) {
         if (packageId(value)) return true;
         if (!links || value == null || value.length() > 512 || value.matches(".*[\\p{Cntrl}\\s].*")) return false;
+        // Android Uri accepts empty-authority custom schemes such as netflix://.
+        // java.net.URI rejects that syntax, although it is used by real TV apps.
+        if (value.matches("[A-Za-z][A-Za-z0-9+.-]*://")) {
+            String scheme = value.substring(0, value.length() - 3);
+            return allowedScheme(scheme) && !"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme);
+        }
         try {
             URI uri = URI.create(value);
             String scheme = uri.getScheme();
-            if (scheme == null || uri.getRawSchemeSpecificPart().isEmpty()) return false;
-            return switch (scheme.toLowerCase(Locale.ROOT)) {
-                case "file", "content", "javascript", "data", "intent" -> false;
-                default -> true;
-            };
+            return scheme != null && !uri.getRawSchemeSpecificPart().isEmpty() && allowedScheme(scheme);
         } catch (IllegalArgumentException e) { return false; }
+    }
+    private static boolean allowedScheme(String scheme) {
+        return switch (scheme.toLowerCase(Locale.ROOT)) {
+            case "file", "content", "javascript", "data", "intent" -> false;
+            default -> true;
+        };
     }
     public static String googleLink(String target) {
         if (!validTarget(target, true)) throw new IllegalArgumentException("Invalid app link.");
-        return packageId(target) ? "market://launch?id=" + target : target;
+        return packageId(target) ? "https://play.google.com/apps/launch?id=" + target : target;
     }
 }
