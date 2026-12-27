@@ -75,6 +75,21 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Pull requests build and test without the signing key or uploadable APK.
 - One final reinstall may be required to migrate from an old ephemeral debug certificate.
 
+## v0.1.1.3 — Reverse Bluetooth discovery
+- Hardware trace confirms the Watch7 enters discoverable mode for 120 s and
+  connects to an already bonded Android phone; commands work. Fire TV does not
+  list the watch; the precise cause is still unconfirmed.
+- One explicit, foreground-only Classic inquiry, up to 20 seconds, max 32
+  devices, deduplicated and filtered to non-LE-only candidates. Prioritize
+  likely TV names without hiding other hosts.
+- Explicit user selection and confirmation before Android system bonding.
+  No automatic connection or unpairing; use Connect paired host after success.
+- Log scan results by generic class/bond state and pairing transitions, not
+  names or addresses. The user must make the target discoverable if possible;
+  simultaneous non-discoverability cannot be solved by an inquiry.
+- On Android 11 or older, request foreground location permission only when
+  necessary for the system's Classic discovery API.
+
 ## v0.2 — Google TV / Android TV
 - Remote v2 discovery (mDNS _androidtvremote2._tcp), PIN pairing on 6467, command
   channel over TLS on 6466, protobuf framing, device identity / client certificate.

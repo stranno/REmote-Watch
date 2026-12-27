@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import io.github.remotewatch.bluetooth.HidBackend;
+import io.github.remotewatch.bluetooth.BluetoothHostDiscovery;
 import io.github.remotewatch.core.Diagnostics;
 import io.github.remotewatch.firetv.FireTvDiscovery;
 import java.util.List;
@@ -64,7 +65,8 @@ public final class MainActivity extends Activity {
     };
     private RemoteBackend backend;
     private HidBackend hid;
-    private static final int BT_CONNECT = 21, BT_ADVERTISE = 22, BT_VISIBLE_RESULT = 23;
+    private static final int BT_CONNECT = 21, BT_ADVERTISE = 22, BT_VISIBLE_RESULT = 23, BT_SCAN = 24;
+    private BluetoothHostDiscovery hostDiscovery;
     private static final int BT_VISIBLE_SECONDS = 120;
     private boolean discoverablePending, visibilityPermissionAsked;
     private final Runnable finishPairingWindow = () -> {
@@ -281,6 +283,7 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, BT_CONNECT);
             return;
         }
+        cancelHostScan();
         endPairingWindow();
         visibilityPermissionAsked = false;
         if (hid != null) hid.close();
@@ -294,6 +297,7 @@ public final class MainActivity extends Activity {
         addStatus("Experimental · registering…");
         addControls();
         fullButton("Make discoverable", this::makeDiscoverable);
+        fullButton("Scan Bluetooth hosts", this::scanBluetoothHosts);
         fullButton("Connect paired host", this::chooseHost);
         fullButton("Check HID state", () -> {
             if (hid != null) setStatus(hid.checkState());
@@ -310,6 +314,7 @@ public final class MainActivity extends Activity {
     }
 
     private void leaveHid() {
+        cancelHostScan();
         endPairingWindow();
         if (hid != null) hid.close();
         hid = null;
@@ -347,7 +352,7 @@ public final class MainActivity extends Activity {
                     Manifest.permission.BLUETOOTH_SCAN}, BT_ADVERTISE);
             return;
         }
-        // Scan permission is for checking actual visibility, not discovering other devices.
+        // The visibility query is optional if the separate scan permission was denied.
         if (!hasPermission(Manifest.permission.BLUETOOTH_SCAN)) {
             Diagnostics.event("HID_VISIBILITY", "SCAN_PERMISSION_NOT_GRANTED", -1);
         }
@@ -388,6 +393,88 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private boolean hasScanPermission() {
+        String permission = Build.VERSION.SDK_INT >= 31 ? Manifest.permission.BLUETOOTH_SCAN
+                : Manifest.permission.ACCESS_FINE_LOCATION;
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void scanBluetoothHosts() {
+        if (busy || hid == null) return;
+        if (hid.hasConnectedHost()) {
+            setStatus("Disconnect HID host first (do not unpair).");
+            return;
+        }
+        if (!hasScanPermission()) {
+            requestPermissions(new String[]{Build.VERSION.SDK_INT >= 31 ? Manifest.permission.BLUETOOTH_SCAN
+                    : Manifest.permission.ACCESS_FINE_LOCATION}, BT_SCAN);
+            return;
+        }
+        endPairingWindow();
+        final BluetoothHostDiscovery scan = new BluetoothHostDiscovery(this);
+        hostDiscovery = scan;
+        setBusy(true);
+        setStatus("Scanning Bluetooth hosts…");
+        // The bounded inquiry ends in at most 20 seconds; no wake lock or background scanning.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        try {
+            scan.start(hosts -> {
+                if (hostDiscovery != scan) return;
+                hostDiscovery = null;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                setBusy(false);
+                if (isFinishing() || isDestroyed() || hid == null) return;
+                if (hosts.isEmpty()) {
+                    setStatus("No Classic hosts found · make TV visible.");
+                    return;
+                }
+                setStatus("Found " + hosts.size() + " Bluetooth hosts.");
+                String[] labels = new String[hosts.size()];
+                for (int i = 0; i < labels.length; i++) labels[i] = hosts.get(i).label();
+                new AlertDialog.Builder(this).setTitle("Choose Bluetooth host")
+                        .setItems(labels, (d, i) -> confirmScanHost(hosts.get(i)))
+                        .setNegativeButton("Cancel", null).show();
+            });
+        } catch (Exception error) {
+            cancelHostScan();
+            setStatus(error instanceof java.io.IOException && error.getMessage() != null
+                    ? error.getMessage() : "Bluetooth scan unavailable.");
+        }
+    }
+
+    private void cancelHostScan() {
+        BluetoothHostDiscovery scan = hostDiscovery;
+        if (scan == null) return;
+        hostDiscovery = null;
+        scan.cancel();
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setBusy(false);
+    }
+
+    private void confirmScanHost(BluetoothHostDiscovery.Host selected) {
+        if (hid == null) return;
+        final HidBackend target = hid;
+        new AlertDialog.Builder(this)
+                .setTitle(selected.bonded ? "Connect HID host?" : "Pair Bluetooth host?")
+                .setMessage(selected.name + "\n" + selected.address + "\n\n"
+                        + (selected.bonded ? "Connect only if this is your device."
+                        : "Confirm any matching pairing prompt on both devices. "
+                        + "After bonding, use Connect paired host."))
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton(selected.bonded ? "Connect" : "Pair", (d, w) -> {
+                    if (hid != target) return;
+                    if (selected.bonded) {
+                        run("Connecting host…", () -> {
+                            target.connect(selected.device);
+                            return true;
+                        }, ignored -> setStatus("Connect requested."));
+                    } else {
+                        run("Requesting pairing…", () -> target.pair(selected.device),
+                                this::setStatus);
+                    }
+                }).show();
+    }
+
     private void chooseHost() {
         if (hid == null) return;
         try {
@@ -419,6 +506,10 @@ public final class MainActivity extends Activity {
                     + " SCAN=" + hasPermission(Manifest.permission.BLUETOOTH_SCAN), -1);
             if (hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)) launchDiscoverable();
             else setStatus("Bluetooth visibility permission denied.");
+        } else if (requestCode == BT_SCAN && hid != null) {
+            Diagnostics.event("HID_SCAN_PERMISSION", hasScanPermission() ? "GRANTED" : "DENIED", -1);
+            if (hasScanPermission()) scanBluetoothHosts();
+            else setStatus("Bluetooth discovery permission denied.");
         }
     }
 
@@ -637,6 +728,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        cancelHostScan();
         idleHandler.removeCallbacks(wifiIdleRelease);
         wifi.stop();
         if (hid != null) hid.suspend();
@@ -644,6 +736,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        cancelHostScan();
         idleHandler.removeCallbacks(wifiIdleRelease);
         wifi.stop();
         endPairingWindow();

@@ -27,6 +27,7 @@ public final class HidBackend implements RemoteBackend {
     private final Consumer<String> status;
     private BluetoothHidDevice profile;
     private BluetoothDevice host;
+    private BluetoothDevice pendingBond;
     private boolean closed, foreground, requesting, registering, registered;
     private long registerStart;
     private boolean reportMode = true;
@@ -65,8 +66,30 @@ public final class HidBackend implements RemoteBackend {
             // Diagnostics only: no automatic pairing, connecting or trust from broadcasts.
             String action = intent.getAction();
             if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(action)) {
-                Diagnostics.event("HID_BOND", bondState(intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, -1))
+                int previous = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, -1);
+                Diagnostics.event("HID_BOND", bondState(previous)
                         + "->" + bondState(intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)), -1);
+                synchronized (HidBackend.this) {
+                    if (closed || pendingBond == null) return;
+                    try {
+                        BluetoothDevice changed = BluetoothHostDiscovery.deviceFrom(intent);
+                        if (!pendingBond.equals(changed)) return;
+                        // Verify the actual state of the explicitly selected host.
+                        // A broadcast never automatically starts a connection.
+                        int state = pendingBond.getBondState();
+                        if (state == BluetoothDevice.BOND_BONDED) {
+                            pendingBond = null;
+                            update("Paired · Connect paired host", "PAIR_BONDED");
+                        } else if (state == BluetoothDevice.BOND_NONE && previous == BluetoothDevice.BOND_BONDING) {
+                            pendingBond = null;
+                            update("Pairing failed or cancelled", "PAIR_FAILED");
+                        } else if (state == BluetoothDevice.BOND_BONDING) {
+                            update("Confirm pairing on devices", "PAIR_BONDING");
+                        }
+                    } catch (RuntimeException error) {
+                        Diagnostics.event("HID_PAIR", "STATE_UNAVAILABLE", -1);
+                    }
+                }
             } else if (BluetoothAdapter.ACTION_SCAN_MODE_CHANGED.equals(action)) {
                 Diagnostics.event("HID_VISIBILITY", scanMode(intent.getIntExtra(BluetoothAdapter.EXTRA_SCAN_MODE, -1)), -1);
             }
@@ -118,6 +141,18 @@ public final class HidBackend implements RemoteBackend {
         }
         Diagnostics.event("HID_STATE", "REGISTERED=" + registered + " BONDED=" + paired
                 + " CONNECTED=" + connected + " VISIBILITY=" + visible, -1);
+        if (pendingBond != null) {
+            try {
+                int state = pendingBond.getBondState();
+                if (state == BluetoothDevice.BOND_BONDED) {
+                    pendingBond = null;
+                    Diagnostics.event("HID_PAIR", "BONDED_ON_CHECK", -1);
+                    if (registered && host == null) return "Paired · Connect paired host";
+                } else if (state == BluetoothDevice.BOND_BONDING) {
+                    return "Confirm pairing on devices";
+                }
+            } catch (RuntimeException ignored) {}
+        }
         if (!registered) return "HID not registered · Retry HID";
         if (host != null) return reportMode ? "HID connected" : "HID boot mode unsupported";
         if ("DISCOVERABLE".equals(visible)) return "HID ready · visible to hosts";
@@ -125,6 +160,54 @@ public final class HidBackend implements RemoteBackend {
     }
 
     public synchronized boolean isRegistered() { return registered && !closed; }
+
+    /** Avoid running inquiry while we're using the HID transport. */
+    public synchronized boolean hasConnectedHost() {
+        if (profile != null && registered) {
+            try {
+                if (!profile.getConnectedDevices().isEmpty()) return true;
+            } catch (RuntimeException ignored) {}
+        }
+        return host != null;
+    }
+
+    /** Pair only the explicit user-selected device, using Android's system confirmation UI. */
+    public synchronized String pair(BluetoothDevice selected) throws IOException {
+        if (closed || !foreground) throw new IOException("Remote inactive; retry.");
+        if (adapter == null || !adapter.isEnabled()) throw new IOException("Enable Bluetooth first.");
+        // The inquiry must have ended before bonding. Do not stop a scan owned by another app.
+        if (adapter.isDiscovering()) throw new IOException("Bluetooth inquiry still running; retry shortly.");
+        if (hasConnectedHost()) throw new IOException("Disconnect current HID host first.");
+        if (selected.getType() == BluetoothDevice.DEVICE_TYPE_LE)
+            throw new IOException("BLE-only device; Classic HID host needed.");
+        if (selected.getBondState() == BluetoothDevice.BOND_BONDED) {
+            Diagnostics.event("HID_PAIR", "ALREADY_BONDED", -1);
+            return "Paired · Connect paired host";
+        }
+        if (pendingBond != null && !pendingBond.equals(selected)
+                && pendingBond.getBondState() == BluetoothDevice.BOND_BONDING)
+            throw new IOException("Another pairing is in progress.");
+        if (selected.getBondState() == BluetoothDevice.BOND_BONDING) {
+            pendingBond = selected;
+            return "Confirm pairing on devices";
+        }
+        pendingBond = selected;
+        long started = Diagnostics.now();
+        Diagnostics.event("HID_PAIR", "REQUEST", -1);
+        try {
+            if (!selected.createBond()) {
+                pendingBond = null;
+                Diagnostics.event("HID_PAIR", "REJECTED", -1);
+                throw new IOException("Bluetooth pairing rejected by stack.");
+            }
+            Diagnostics.event("HID_PAIR", "ACCEPTED", -1);
+            return "Confirm pairing on devices";
+        } catch (RuntimeException error) {
+            pendingBond = null;
+            Diagnostics.failure("HID_PAIR", error, started);
+            throw error;
+        }
+    }
 
     private final BluetoothHidDevice.Callback callback = new BluetoothHidDevice.Callback() {
         @Override public void onAppStatusChanged(BluetoothDevice pluggedDevice, boolean active) {
@@ -309,6 +392,7 @@ public final class HidBackend implements RemoteBackend {
             receiverRegistered = false;
         }
         host = null;
+        pendingBond = null;
         if (profile != null) {
             try { profile.unregisterApp(); } catch (RuntimeException ignored) {}
             try { adapter.closeProfileProxy(BluetoothProfile.HID_DEVICE, profile); } catch (RuntimeException ignored) {}

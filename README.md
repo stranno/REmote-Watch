@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.1.2 — Persistent APK signing.** Discover an awake Fire TV or enter its IP,
+**v0.1.1.3 — Bluetooth host discovery and reverse pairing.** Discover an awake Fire TV or enter its IP,
 approve its certificate, and pair with the TV's on-screen PIN. Basic navigation
 and play/pause are supported; volume appears when advertised by the device.
 No phone companion, developer settings on the TV, ADB control, or cloud.
@@ -29,8 +29,13 @@ adb logcat -d -v threadtime -s "REmoteWatch:I" "*:S" | Out-File -Encoding utf8 D
 **Bluetooth HID** is a separate, foreground-only experimental transport using the
 Android HID Device API. Grant Nearby devices permission, make the watch discoverable,
 and pair it as an input device from the TV (or select an already paired host).
-The Galaxy Watch7 registered the HID profile successfully; Fire TV host bonding
-and connection and each host's keyboard/media mappings are not yet validated.
+The Galaxy Watch7 registered the HID profile and successfully controlled an
+already bonded Android phone, including navigation, playback and volume.
+Fire TV did not discover the visible watch. **Scan Bluetooth hosts** now performs
+a bounded, user-initiated Classic inquiry from the watch and allows explicit
+system bonding of a selected discoverable host. Once bonded, use Connect paired
+host. A Fire TV that is not itself discoverable may not appear in the reverse scan.
+Nothing automatically pairs or removes the existing phone bond.
 The visibility prompt now records its result, local scan mode when available,
 and bond/connection state. The screen stays awake during the temporary pairing window. Bluetooth report acceptance is not a TV acknowledgement.
 Return to Fire TV preserves the existing Wi-Fi pairing.

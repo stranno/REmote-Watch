@@ -8,8 +8,10 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE"/>
-    <!-- Read local discoverability mode only; not used for location or background scanning. -->
+    <!-- User-initiated Bluetooth discovery and visibility; never used for physical location. -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
+    <!-- Required by Android 10/11 and earlier for foreground Classic Bluetooth discovery. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
     <!-- DIAL activation is HTTP on a fixed private-LAN endpoint; remote commands remain pinned HTTPS. -->
     <application android:label="REmote Watch" android:icon="@drawable/ic_remote"
         android:theme="@style/AppTheme" android:allowBackup="false"
