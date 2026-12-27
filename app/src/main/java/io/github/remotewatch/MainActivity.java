@@ -446,15 +446,43 @@ public final class MainActivity extends Activity {
         keys = ble.capabilities();
         screen("Bluetooth LE HID");
         addStatus("Experimental · gamepad");
-        fullButton("Make BLE visible", () -> { if (ble != null) ble.advertise(); });
+        fullButton("Reconnect BLE", () -> { if (ble != null) ble.reconnectRemembered(); });
+        fullButton("Choose paired BLE host", this::chooseBleHost);
+        fullButton("Pair another BLE host", () -> { if (ble != null) ble.pairAnother(); });
         fullButton("Approve bonded host", this::approveBleHost);
         addControls();
         fullButton("Check BLE state", () -> { if (ble != null) setStatus(ble.checkState()); });
         fullButton("Disconnect host", () -> { if (ble != null) ble.disconnect(); });
         fullButton("Retry BLE", this::enterBle);
+        fullButton("Forget BLE approval", () -> new AlertDialog.Builder(this)
+                .setTitle("Forget remembered BLE host?")
+                .setMessage("System pairing is not removed. You must approve the host again.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Forget", (dialog, which) -> { if (ble != null) ble.forgetApproval(); }).show());
         fullButton("Return to Fire TV", this::leaveBle);
         fullButton("DBG", this::showDebug);
         ble.open();
+    }
+
+    private void chooseBleHost() {
+        BleHidBackend target = ble;
+        if (target == null) return;
+        try {
+            List<BluetoothDevice> devices = target.pairedHosts();
+            if (devices.isEmpty()) { setStatus("No paired hosts · pair from TV"); return; }
+            String[] labels = new String[devices.size()];
+            for (int i = 0; i < labels.length; i++) {
+                BluetoothDevice d = devices.get(i);
+                String name = d.getName();
+                labels[i] = (name == null ? "Bluetooth device" : name) + " · " + d.getAddress();
+            }
+            new AlertDialog.Builder(this).setTitle("Choose paired BLE host")
+                    .setItems(labels, (dialog, index) -> {
+                        if (ble != target) return;
+                        try { target.reconnect(devices.get(index)); }
+                        catch (java.io.IOException error) { setStatus(error.getMessage()); }
+                    }).setNegativeButton("Cancel", null).show();
+        } catch (RuntimeException error) { setStatus("Paired devices unavailable"); }
     }
 
     private void approveBleHost() {

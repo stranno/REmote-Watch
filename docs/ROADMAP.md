@@ -193,3 +193,26 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Collect `adb -s TV_SERIAL logcat -d -v threadtime -s REmoteProbe:I "*:S"`.
   Logs contain nearby Bluetooth device names and partial addresses; review before sharing.
 - No changes to the watch HID descriptors, transport, signing or CI.
+
+## BLE reconnect experiment (0.1.1.8)
+- TCL Google TV (G10/Android 12) confirmed functional BLE HID via TV-side
+  pairing probe. Existing 0.1.1.6 logs had 20/20 successful key reports after
+  manual host approval; opening a new session did not restore the connection.
+- Store only one explicitly approved bonded host and its last known CCC value
+  in app-private preferences; revalidate against OS bonds, clear on revocation.
+- Restore subscription on subsequent sessions for that exact identity only.
+  Still require evidence of encryption (encrypted GATT operation or API 36
+  link-encryption event); fail closed if the OS does not expose it.
+- Reconnect on entering the BLE screen via a bounded GATT autoConnect request
+  plus connectable advertising; adopt existing callbacks/requests for the
+  selected host, not arbitrary pre-existing companion-phone links.
+- A previously paired TV from 0.1.1.6 has no stored approval/CCC record. Start
+  with Choose paired BLE host, then approve once if it connects. If the TV
+  cached subscription state and does not write CCC again, one fresh initial
+  pairing may be necessary (do not blindly delete both TV Bluetooth identities).
+- Verify: close/reopen app, select BLE, confirm no pairing helper or repeated
+  approval needed, test keys, then repeat after TV standby. Capture
+  REMEMBERED_HOST, RECONNECT_REQUEST, LINK_CONNECTED, CCC_RESTORED and
+  ENCRYPTED_SEEN. If a link is established but encryption cannot be confirmed,
+  the input remains blocked; this is intentional.
+- Watch update only; existing 0.1.1.7 TV probe and signing configuration unchanged.
