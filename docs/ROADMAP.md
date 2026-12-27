@@ -116,6 +116,18 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Public HID APIs cannot force the host to choose Boot mode or set the watch's
   global Bluetooth device class. If rejection persists, inspect HCI signalling.
 
+## v0.1.1.6 — Bluetooth Low Energy HID feasibility
+- Keep the working Classic HID and Fire TV paths; add a separate HOGP gamepad.
+- Publish standard HID service UUID 0x1812, Battery and Device Information
+  via a foreground GATT server; reuse the Windows-tested gamepad report map.
+- Encrypted attribute access, explicit approval of a system-bonded subscribed
+  host, single selected peer, bounded advertising and notification waits.
+- Log service registration, advertising, link status, report-map reads, CCC
+  subscription and local notification status, without peer addresses or payloads.
+- Validate on Watch7, then Xiaomi / Fire TV discovery and first-time pairing.
+  Public Android APIs cannot set a custom GAP Appearance or force the TV to
+  accept BLE HID. This experiment is independent of the Classic descriptors.
+
 ## v0.2 — Google TV / Android TV
 - Remote v2 discovery (mDNS _androidtvremote2._tcp), PIN pairing on 6467, command
   channel over TLS on 6466, protobuf framing, device identity / client certificate.

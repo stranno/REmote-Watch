@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.1.5 — Experimental HID compatibility profiles.** Discover an awake Fire TV or enter its IP,
+**v0.1.1.6 — Experimental Bluetooth LE HID gamepad.** Discover an awake Fire TV or enter its IP,
 approve its certificate, and pair with the TV's on-screen PIN. Basic navigation
 and play/pause are supported; volume appears when advertised by the device.
 No phone companion, developer settings on the TV, ADB control, or cloud.
@@ -63,7 +63,28 @@ descriptor is registered. No automatic reconnect, unpairing or global Bluetooth
 name/class change. If a target caches the previous SDP descriptor, it may need
 to forget and re-pair the watch after selecting a different profile. Do not remove
 the existing phone bond to test a TV. All variants log their profile and protocol.
-Only Standard was previously validated on hardware; other profiles need testing.
+Standard works with the OnePlus 12. Classic Gamepad was validated with a fresh
+Windows 11 pairing; the TVs still disconnected and previously paired OnePlus
+did not respond to alternate reports, possibly because of cached descriptors.
+
+**Bluetooth LE HID** is a separate experimental gamepad using HID over GATT,
+not the Classic HID Device API. It publishes encrypted HID, Battery and Device
+Information services and advertises the HID UUID (0x1812) for up to 120 seconds.
+The gamepad reports reuse the Windows-tested descriptor; report notifications
+are serialized and use the neutral hat for release. No global Bluetooth name or
+device-class changes, root, privileged APIs, or vendor impersonation. The
+PnP ID uses the Bluetooth test/internal identifier, not a production vendor ID.
+
+Select Bluetooth LE HID, then search for new controllers on the TV. Once
+system-paired, use **Approve bonded host** on the watch; controls are disabled
+at the backend until an encrypted subscription and explicit approval are present.
+Start another visibility window with **Make BLE visible**. Old bonds/cache may
+need removal on the TV, but do not delete the watch's companion-phone bond.
+Leaving the activity stops advertising immediately, permits a 30-second system
+pairing dialog grace, then closes the GATT server. This is a feasibility build:
+Wear OS may reject advertising or hosting the standard HID service, and TV
+discovery filters may require a GAP Appearance that the public advertising API
+cannot set. No claim of TV compatibility or Bluetooth qualification yet.
 
 The extended HID trace correlates attempts, time to connect, connected duration,
 foreground/profile registration state, app-requested disconnects, observed ACL

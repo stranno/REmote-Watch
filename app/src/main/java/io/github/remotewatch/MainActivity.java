@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import io.github.remotewatch.bluetooth.HidBackend;
+import io.github.remotewatch.bluetooth.BleHidBackend;
 import io.github.remotewatch.bluetooth.BluetoothHostDiscovery;
 import io.github.remotewatch.core.Diagnostics;
 import io.github.remotewatch.core.HidReports;
@@ -75,8 +76,9 @@ public final class MainActivity extends Activity {
     };
     private RemoteBackend backend;
     private HidBackend hid;
+    private BleHidBackend ble;
     private HidReports.Mode hidMode = HidReports.Mode.STANDARD;
-    private static final int BT_CONNECT = 21, BT_ADVERTISE = 22, BT_VISIBLE_RESULT = 23, BT_SCAN = 24;
+    private static final int BT_CONNECT = 21, BT_ADVERTISE = 22, BT_VISIBLE_RESULT = 23, BT_SCAN = 24, BT_BLE = 25;
     private BluetoothHostDiscovery hostDiscovery;
     private static final int BT_VISIBLE_SECONDS = 120;
     private boolean discoverablePending, visibilityPermissionAsked;
@@ -186,8 +188,12 @@ public final class MainActivity extends Activity {
         return row;
     }
 
+    private boolean bluetoothBackend(RemoteBackend target) {
+        return target instanceof HidBackend || target instanceof BleHidBackend;
+    }
+
     private void key(LinearLayout row, String text, String description, RemoteKey action, boolean primary) {
-        if (backend instanceof HidBackend && !keys.contains(action)) return;
+        if (bluetoothBackend(backend) && !keys.contains(action)) return;
         Button b = button(text, description, primary, () -> send(action));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(46), dp(46));
         lp.setMargins(dp(2), dp(2), dp(2), dp(2));
@@ -202,6 +208,7 @@ public final class MainActivity extends Activity {
         fullButton("Discover Fire TV", this::discover);
         fullButton("Manual IP", this::askIp);
         fullButton("Bluetooth HID", this::enterHid);
+        fullButton("Bluetooth LE HID", this::enterBle);
         fullButton("DBG", this::showDebug);
         if (device != null) fullButton("Return to remote", this::showRemote);
     }
@@ -215,6 +222,7 @@ public final class MainActivity extends Activity {
         fullButton("Discover Fire TV", this::discover);
         fullButton("Pair another / reset", this::askIp);
         fullButton("Bluetooth HID", this::enterHid);
+        fullButton("Bluetooth LE HID", this::enterBle);
         fullButton("DBG", this::showDebug);
         fullButton("Forget device", () -> new AlertDialog.Builder(this)
                 .setTitle("Forget Fire TV?")
@@ -240,7 +248,7 @@ public final class MainActivity extends Activity {
         key(bottom, "↶", "Back", RemoteKey.BACK, false);
         key(bottom, "⌂", "Home", RemoteKey.HOME, false);
         key(bottom, "☰", "Options", RemoteKey.MENU, false);
-        if (!(backend instanceof HidBackend) || keys.contains(RemoteKey.PLAY_PAUSE))
+        if (!bluetoothBackend(backend) || keys.contains(RemoteKey.PLAY_PAUSE))
             key(row(), "⏯", "Play or pause", RemoteKey.PLAY_PAUSE, false);
         if (keys.contains(RemoteKey.VOLUME_UP)) {
             LinearLayout volume = row();
@@ -270,7 +278,7 @@ public final class MainActivity extends Activity {
         } else {
             debugWifiUntil = 0;
             Diagnostics.event("WIFI_DEBUG", "DISABLED", -1);
-            if (!busy && backend instanceof HidBackend) wifi.releaseIdle();
+            if (!busy && bluetoothBackend(backend)) wifi.releaseIdle();
             else scheduleIdleRelease();
         }
     }
@@ -348,6 +356,7 @@ public final class MainActivity extends Activity {
         endPairingWindow();
         visibilityPermissionAsked = false;
         if (hid != null) hid.close();
+        if (ble != null) { ble.close(); ble = null; }
         if (!debugWifi) wifi.releaseIdle();
         hid = new HidBackend(this, hidMode, message -> runOnUiThread(() -> {
             if (hid != null && backend == hid && !isDestroyed() && !busy) setStatus(message);
@@ -416,6 +425,63 @@ public final class MainActivity extends Activity {
             activate(device);
             checkConnection();
         } else showSetup();
+    }
+
+    private void enterBle() {
+        if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                || !hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.BLUETOOTH_ADVERTISE}, BT_BLE);
+            return;
+        }
+        cancelHostScan();
+        endPairingWindow();
+        if (hid != null) { hid.close(); hid = null; }
+        if (ble != null) ble.close();
+        if (!debugWifi) wifi.releaseIdle();
+        ble = new BleHidBackend(this, message -> runOnUiThread(() -> {
+            if (ble != null && backend == ble && !isDestroyed() && !busy) setStatus(message);
+        }));
+        backend = ble;
+        keys = ble.capabilities();
+        screen("Bluetooth LE HID");
+        addStatus("Experimental · gamepad");
+        fullButton("Make BLE visible", () -> { if (ble != null) ble.advertise(); });
+        fullButton("Approve bonded host", this::approveBleHost);
+        addControls();
+        fullButton("Check BLE state", () -> { if (ble != null) setStatus(ble.checkState()); });
+        fullButton("Disconnect host", () -> { if (ble != null) ble.disconnect(); });
+        fullButton("Retry BLE", this::enterBle);
+        fullButton("Return to Fire TV", this::leaveBle);
+        fullButton("DBG", this::showDebug);
+        ble.open();
+    }
+
+    private void approveBleHost() {
+        BleHidBackend target = ble;
+        if (target == null) return;
+        BluetoothDevice candidate = target.candidate();
+        if (candidate == null) { setStatus(target.checkState()); return; }
+        String name;
+        try { name = candidate.getName(); }
+        catch (RuntimeException error) { name = null; }
+        new AlertDialog.Builder(this).setTitle("Approve BLE host?")
+                .setMessage((name == null ? "Connected Bluetooth device" : name)
+                        + "\nOnly approve the television or computer you just paired.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Approve", (dialog, which) -> {
+                    if (ble != target) return;
+                    try { target.approve(candidate); setStatus(target.checkState()); }
+                    catch (java.io.IOException error) { setStatus(error.getMessage()); }
+                }).show();
+    }
+
+    private void leaveBle() {
+        if (ble != null) ble.close();
+        ble = null; backend = null;
+        keys = FireTvBackend.basicKeys();
+        if (device != null) { activate(device); checkConnection(); }
+        else showSetup();
     }
 
     private void endPairingWindow() {
@@ -591,7 +657,11 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == BT_CONNECT) {
+        if (requestCode == BT_BLE) {
+            if (hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                    && hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)) enterBle();
+            else setStatus("Bluetooth LE permission denied.");
+        } else if (requestCode == BT_CONNECT) {
             if (hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) enterHid();
             else setStatus("Bluetooth connection permission denied.");
         } else if (requestCode == BT_ADVERTISE && hid != null) {
@@ -761,9 +831,9 @@ public final class MainActivity extends Activity {
                 ok = true;
                 return Diagnostics.now() - start;
             } finally {
-                Diagnostics.command(target instanceof HidBackend, key, ok, Diagnostics.now() - start);
+                Diagnostics.command(bluetoothBackend(target), key, ok, Diagnostics.now() - start);
             }
-        }, elapsed -> setStatus((target instanceof HidBackend ? "HID accepted · " : "Sent · ") + elapsed + " ms"));
+        }, elapsed -> setStatus((bluetoothBackend(target) ? "HID accepted · " : "Sent · ") + elapsed + " ms"));
     }
 
     private void setBusy(boolean value) {
@@ -822,6 +892,7 @@ public final class MainActivity extends Activity {
             else requestDebugWifi();
         }
         if (hid != null) hid.open();
+        if (ble != null) ble.open();
     }
 
     @Override protected void onStop() {
@@ -829,6 +900,7 @@ public final class MainActivity extends Activity {
         idleHandler.removeCallbacks(wifiIdleRelease);
         wifi.stop();
         if (hid != null) hid.suspend();
+        if (ble != null) ble.suspend();
         super.onStop();
     }
 
@@ -841,6 +913,8 @@ public final class MainActivity extends Activity {
         endPairingWindow();
         if (hid != null) hid.close();
         hid = null;
+        if (ble != null) ble.close();
+        ble = null;
         worker.shutdown(); // in-flight discrete request may finish; no key is held.
         super.onDestroy();
     }
