@@ -17,6 +17,14 @@
         android:theme="@style/AppTheme" android:allowBackup="false"
         android:usesCleartextTraffic="true" android:supportsRtl="true">
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true"/>
+        <!-- Opt-in TV-side diagnostic; no automatic scan, pairing or connection. -->
+        <activity android:name=".BluetoothProbeActivity" android:exported="true"
+            android:label="REmote Bluetooth Probe">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+            </intent-filter>
+        </activity>
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

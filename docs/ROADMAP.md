@@ -178,3 +178,18 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Single stored pairing in 0.1.0; pairing another replaces it only after success.
 - Initial version needs hardware validation. No APK size, latency, or compatibility
   promises yet. The pinned certificate may need renewal if the target rotates it.
+
+## TV-side Bluetooth diagnostic (0.1.1.7)
+- Sideload the signed APK on the television only; the watch can remain on 0.1.1.6.
+- Launch explicitly: `adb -s TV_SERIAL shell am start -n io.github.remotewatch/.BluetoothProbeActivity`.
+- With the existing watch Classic HID mode made visible, run Classic scan.
+  With the watch BLE HID mode made visible, run BLE scan separately. Keep the
+  watch screen awake and close the TV's native pairing screen before scanning.
+- The probe reports Android discovery results without app-side class/UUID filters,
+  including names, masked address suffixes, class, advertised HID UUID, cached
+  UUIDs, bond state and connectability. Android itself can still filter results.
+- Choose a discovered unbonded device only if desired to request system pairing;
+  the probe never automatically pairs, unpairs, or forces HID host connections.
+- Collect `adb -s TV_SERIAL logcat -d -v threadtime -s REmoteProbe:I "*:S"`.
+  Logs contain nearby Bluetooth device names and partial addresses; review before sharing.
+- No changes to the watch HID descriptors, transport, signing or CI.
