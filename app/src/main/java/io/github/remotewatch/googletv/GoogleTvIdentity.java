@@ -2,6 +2,10 @@ package io.github.remotewatch.googletv;
 
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import io.github.remotewatch.core.Diagnostics;
+import java.math.BigInteger;
+import java.security.interfaces.RSAPublicKey;
+import javax.crypto.Cipher;
 import java.io.IOException;
 import java.net.Socket;
 import java.security.KeyPairGenerator;
@@ -34,16 +38,47 @@ public final class GoogleTvIdentity {
         KeyPairGenerator generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, "AndroidKeyStore");
         generator.initialize(new KeyGenParameterSpec.Builder(alias(id),
                 KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY)
-                .setKeySize(2048).setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384,
-                        KeyProperties.DIGEST_SHA512)
+                .setKeySize(2048).setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256,
+                        KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
+                // Conscrypt's RSA TLS callback pads/hashes in software and asks
+                // AndroidKeyStore for the raw private-key operation. The
+                // Keystore Cipher maps private-key ENCRYPT_MODE to PURPOSE_SIGN.
+                // Authorize PaddingMode.NONE without granting ENCRYPT/DECRYPT.
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
                 .setCertificateSubject(new X500Principal("CN=REmote Watch"))
                 .setCertificateNotBefore(new Date(System.currentTimeMillis() - 86400000L))
                 .setCertificateNotAfter(new Date(System.currentTimeMillis() + 315360000000L))
                 .build());
         generator.generateKeyPair();
-        return load(id);
+        GoogleTvIdentity identity = load(id);
+        identity.checkRawSigning();
+        return identity;
     }
+
+    /** Exercise the exact hardware operation required by Conscrypt before
+     * attempting pairing. No network, private key export, or input logging. */
+    private void checkRawSigning() throws Exception {
+        long started = Diagnostics.now();
+        try {
+            RSAPublicKey publicKey = (RSAPublicKey) certificate.getPublicKey();
+            byte[] sample = new byte[(publicKey.getModulus().bitLength() + 7) / 8];
+            // A local synthetic encoded message, definitely below the modulus.
+            sample[sample.length - 1] = 42;
+            Cipher cipher = Cipher.getInstance("RSA/ECB/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, key);
+            byte[] result = cipher.doFinal(sample);
+            if (!new BigInteger(1, result).modPow(publicKey.getPublicExponent(), publicKey.getModulus())
+                    .equals(new BigInteger(1, sample)))
+                throw new IOException("Client RSA signature verification failed.");
+            Diagnostics.event("GTV_KEY", "RAW_SIGN_OK", Diagnostics.now() - started);
+        } catch (Exception error) {
+            Diagnostics.event("GTV_KEY", "RAW_SIGN_FAILED " + error.getClass().getSimpleName(),
+                    Diagnostics.now() - started);
+            throw new IOException("Google TV RSA signing unavailable on this watch.", error);
+        }
+    }
+
     static GoogleTvIdentity load(String id) throws Exception {
         KeyStore ks = store();
         PrivateKey key = (PrivateKey) ks.getKey(alias(id), null);

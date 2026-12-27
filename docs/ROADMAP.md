@@ -322,3 +322,21 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Unverified on real TVs: OEM Remote Service availability, discovery on
   Samsung Wear OS, Keystore TLS client authentication and server key
   continuity across pairing/control ports. No hardware testing yet.
+
+## Google TV client TLS signing compatibility (0.1.2.1)
+- Watch7 log confirms mDNS discovery returned one TV. RSA key generation
+  succeeded, but Conscrypt CryptoUpcalls.rsaSignDigestWithPrivateKey failed
+  before the pairing code with KeyMint INCOMPATIBLE_PADDING_MODE (-11).
+  KeyMint requested padding NONE and digest NONE (PD1, D0).
+- Permit those authorizations for newly generated per-TV RSA signing keys.
+  AndroidKeyStore's private-key RSA/ECB/NoPadding Cipher maps encryption mode
+  to SIGN; leave key purposes SIGN | VERIFY, with no encryption/decryption
+  purposes. TLS, code verification and server public-key pinning are unchanged.
+  References: AOSP AndroidKeyStoreRSACipherSpi and KeyMint IKeyMintDevice.aidl.
+- Run a local, synthetic raw RSA signing/verification check during pairing
+  before connecting; log GTV_KEY RAW_SIGN_OK or RAW_SIGN_FAILED. Log GTV_TLS
+  PAIR/REMOTE TCP_CONNECT, HANDSHAKE, OK or FAILED (class names only).
+  Failed pairing attempts still delete only their temporary identity.
+- Update without uninstalling; no changes to Fire TV records, application
+  signing, existing Google TV identities or the persistent device registry.
+  Retry Add device -> Google TV. Real hardware verification pending.

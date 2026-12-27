@@ -2,6 +2,7 @@ package io.github.remotewatch.googletv;
 
 import android.net.Network;
 import io.github.remotewatch.core.Protocol;
+import io.github.remotewatch.core.Diagnostics;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -48,14 +49,24 @@ final class GoogleTvTls {
         ssl.init(new KeyManager[]{identity.keyManager()}, new TrustManager[]{trust}, new SecureRandom());
         Socket raw = network.getSocketFactory().createSocket();
         SSLSocket socket = null;
+        String stage = port == 6467 ? "PAIR" : "REMOTE";
+        long started = Diagnostics.now();
         try {
+            Diagnostics.event("GTV_TLS", stage + " TCP_CONNECT", -1);
             raw.connect(new InetSocketAddress(ip, port), 4000);
             raw.setTcpNoDelay(true);
             socket = (SSLSocket) ssl.getSocketFactory().createSocket(raw, ip, port, true);
             socket.setSoTimeout(10000);
+            Diagnostics.event("GTV_TLS", stage + " HANDSHAKE", -1);
             socket.startHandshake();
+            Diagnostics.event("GTV_TLS", stage + " OK " + socket.getSession().getProtocol(),
+                    Diagnostics.now() - started);
             return socket;
         } catch (Exception e) {
+            // Diagnostics may be shared; never include certs, host, or exception text.
+            String cause = e.getCause() == null ? "" : " CAUSE=" + e.getCause().getClass().getSimpleName();
+            Diagnostics.event("GTV_TLS", stage + " FAILED " + e.getClass().getSimpleName() + cause,
+                    Diagnostics.now() - started);
             try { if (socket != null) socket.close(); else raw.close(); } catch (IOException ignored) {}
             throw e;
         }
