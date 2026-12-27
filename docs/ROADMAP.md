@@ -16,7 +16,7 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Bodyless atomic press commands: observed on Fire OS 6 and another stick,
   but test OK and D-pad on the actual device. This avoids stranded keyDown.
 - One active request only; no background polling, no wakelock, no cloud,
-  no broad network scanner, no HTTP, no television-side installation.
+  no broad network scanner, no television-side installation. (DIAL HTTP was added in v0.1.0.2.)
 - Build and unit-test workflow with optional Telegram result notification.
 
 ## v0.1.0.1 — Wi-Fi acquisition hotfix
@@ -27,12 +27,24 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Wi-Fi readiness and acquisition time shown after certificate inspection.
 - Test pairing with Bluetooth remaining enabled on the Galaxy Watch7.
 
+## v0.1.0.2 — DIAL activation hotfix
+- A test on real Fire TV hardware established that TCP 8080 was closed while
+  8009 was reachable; POST /apps/FireTVRemote returned 201 and opened 8080.
+- Probe TCP 8080 on the cold/idle path; activate via DIAL only if necessary,
+  wait at most eight seconds for the TCP listener, then proceed with pinned TLS.
+- The one cleartext endpoint is fixed to a private IPv4 address, port 8009,
+  and /apps/FireTVRemote; no redirects, PIN, pairing token, or API key.
+- Never repeat a potentially processed TV control POST automatically. After an
+  I/O failure, wake on the next explicit operation instead.
+- Numeric IP entry uses four octet fields, with decimal canonicalization.
+- No DIAL polling or persistent keepalive; no changes to Telegram CI.
+
 ## v0.1.1 — Fire TV reliability and convenience
 - SSDP/DIAL discovery, read descriptor only from the responding local host;
   deduplicate by USN, retain manual fallback and a stored device list.
 - Validate address changes with the retained certificate; don't trust unauthenticated discovery
   to replace the enrolled identity. Handle certificate rotation with explicit re-pairing.
-- DIAL wake on explicit user action; deeper standby Wake-on-LAN if the device
+- Improve DIAL wake and add deeper standby Wake-on-LAN if the device
   announces a MAC and the user enrolls it. No persistent keepalive.
 - Tune latency and Wi-Fi acquisition; measure cold launch and RTT on actual watch;
   safe repeated atomic press rather than hold/release if hardware supports it.

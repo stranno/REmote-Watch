@@ -16,6 +16,15 @@ public class ProtocolTest {
             assertFalse(String.valueOf(invalid), Protocol.privateIpv4(invalid));
         }
     }
+    @Test public void canonicalizesFourNumericFields() {
+        assertEquals("192.168.1.136", Protocol.privateIpv4FromOctets("192","168","1","136"));
+        assertEquals("192.168.1.136", Protocol.privateIpv4FromOctets("192","168","001","136"));
+        assertEquals("10.2.3.4", Protocol.privateIpv4FromOctets("10","2","3","4"));
+        assertNull(Protocol.privateIpv4FromOctets("192","168","1","256"));
+        assertNull(Protocol.privateIpv4FromOctets("192","168","1",""));
+        assertNull(Protocol.privateIpv4FromOctets("8","8","8","8"));
+        assertNull(Protocol.privateIpv4FromOctets("192","168","1","1.2"));
+    }
     @Test public void mapsNavigationAndMedia() {
         assertEquals("/v1/FireTV?action=dpad_up", Protocol.fireTvPath(RemoteKey.UP));
         assertEquals("/v1/FireTV?action=select", Protocol.fireTvPath(RemoteKey.OK));

@@ -13,6 +13,8 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -204,25 +206,72 @@ public final class MainActivity extends Activity {
 
     private void askIp() {
         if (busy) return;
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        // TYPE_NUMBER_FLAG_DECIMAL normally permits just one '.', so keep text IME.
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        input.setHint("192.168.1.100");
-        if (device != null) input.setText(device.ip());
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Fire TV IP")
-                .setView(input).setNegativeButton("Cancel", null)
+
+        // A watch IME can be awkward when a text field requires three dots.
+        // Four numeric fields mean no separators, URI keyboard or autocorrect.
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(16), dp(2), dp(16), dp(4));
+        form.addView(label("Enter the four IP numbers", 12, MUTED));
+        EditText[] fields = new EditText[4];
+        String[] preset = device == null ? new String[]{"192", "168", "1", ""} : device.ip().split("\\.");
+        LinearLayout pair = null;
+
+        for (int i = 0; i < fields.length; i++) {
+            if (i % 2 == 0) {
+                pair = new LinearLayout(this);
+                pair.setOrientation(LinearLayout.HORIZONTAL);
+                pair.setGravity(Gravity.CENTER);
+                form.addView(pair, new LinearLayout.LayoutParams(-1, -2));
+            } else {
+                pair.addView(label(".", 16, MUTED), new LinearLayout.LayoutParams(dp(10), -2));
+            }
+            EditText field = new EditText(this);
+            field.setId(View.generateViewId());
+            field.setSingleLine(true);
+            field.setInputType(InputType.TYPE_CLASS_NUMBER);
+            field.setImeOptions(i == 3 ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_NEXT);
+            field.setSelectAllOnFocus(true);
+            field.setGravity(Gravity.CENTER);
+            field.setTextSize(18);
+            field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(3)});
+            field.setContentDescription("IP address number " + (i + 1));
+            field.setHint(i == 3 ? "100" : "0");
+            field.setText(preset[i]);
+            fields[i] = field;
+            pair.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        for (int i = 0; i < 3; i++) fields[i].setNextFocusForwardId(fields[i + 1].getId());
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Fire TV IPv4")
+                .setView(form).setNegativeButton("Cancel", null)
                 .setPositiveButton("Next", null).create();
-        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
-            String ip = input.getText().toString().trim();
-            if (!Protocol.privateIpv4(ip)) { input.setError("Private IPv4 required"); return; }
-            dialog.dismiss();
-            run("Acquiring Wi-Fi / TV TLS…", () -> FireTvBackend.inspect(wifi, ip),
-                    fingerprint -> {
-                        setStatus("Wi-Fi ready · " + wifi.lastAcquisitionMs() + " ms");
-                        confirmCertificate(ip, fingerprint);
-                    });
-        }));
+        dialog.setOnShowListener(v -> {
+            Button next = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            next.setOnClickListener(button -> {
+                String ip = Protocol.privateIpv4FromOctets(
+                        fields[0].getText().toString(), fields[1].getText().toString(),
+                        fields[2].getText().toString(), fields[3].getText().toString());
+                if (ip == null) {
+                    fields[3].setError("Use four numbers, 0–255, on a private LAN.");
+                    return;
+                }
+                dialog.dismiss();
+                run("Wi-Fi / DIAL / TV TLS…", () -> FireTvBackend.inspect(wifi, ip),
+                        fingerprint -> {
+                            setStatus("Wi-Fi ready · " + wifi.lastAcquisitionMs() + " ms");
+                            confirmCertificate(ip, fingerprint);
+                        });
+            });
+            fields[3].setOnEditorActionListener((view, actionId, event) -> {
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    next.performClick();
+                    return true;
+                }
+                return false;
+            });
+            fields[3].requestFocus();
+        });
         dialog.show();
     }
 

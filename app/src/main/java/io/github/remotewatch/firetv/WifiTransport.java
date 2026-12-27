@@ -1,9 +1,13 @@
 package io.github.remotewatch.firetv;
 
+import android.net.Network;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.Socket;
 import java.net.URL;
 import java.security.MessageDigest;
@@ -25,6 +29,7 @@ final class WifiTransport {
     private static final int TIMEOUT = 4000;
     private static final int MAX_RESPONSE = 65536;
     private final WifiSession session;
+    private final DialWake dial = new DialWake();
     private String cachedPin;
     private SSLSocketFactory cachedFactory;
 
@@ -73,11 +78,25 @@ final class WifiTransport {
         return cachedFactory;
     }
 
-    /** First-use certificate inspection ONLY. No PIN, HTTP request or token transmitted. */
+    /** First-use certificate inspection. May activate DIAL; no PIN or token transmitted. */
     String inspect(String ip) throws Exception {
         if (!Protocol.privateIpv4(ip)) throw new IOException("Use a private IPv4 address.");
+        Network network = session.acquire();
+        dial.ensureReady(network, ip);
+        try {
+            return inspectReady(network, ip);
+        } catch (SocketException | SocketTimeoutException first) {
+            // Certificate inspection sends no HTTP request or credential, so a
+            // single retry after activation cannot duplicate a remote action.
+            dial.noteFailure(first);
+            dial.ensureReady(network, ip);
+            return inspectReady(network, ip);
+        }
+    }
+
+    private String inspectReady(Network network, String ip) throws Exception {
         X509Certificate[] captured = new X509Certificate[1];
-        try (Socket base = session.acquire().getSocketFactory().createSocket()) {
+        try (Socket base = network.getSocketFactory().createSocket()) {
             base.connect(new InetSocketAddress(ip, 8080), TIMEOUT);
             base.setSoTimeout(TIMEOUT);
             SSLContext context = tls(trust(null, captured));
@@ -93,7 +112,22 @@ final class WifiTransport {
     String request(String ip, String pin, String method, String path, String token, String body) throws Exception {
         if (!Protocol.privateIpv4(ip) || pin == null || !pin.matches("[A-F0-9]{64}"))
             throw new IOException("Invalid device or certificate pin.");
-        HttpsURLConnection conn = (HttpsURLConnection) session.acquire().openConnection(new URL("https://" + ip + ":8080" + path));
+        Network network = session.acquire();
+        dial.ensureReady(network, ip);
+        try {
+            String result = requestReady(network, ip, pin, method, path, token, body);
+            dial.noteSuccess(network, ip);
+            return result;
+        } catch (Exception error) {
+            dial.noteFailure(error);
+            throw error;
+        }
+    }
+
+    private String requestReady(Network network, String ip, String pin, String method, String path,
+                                String token, String body) throws Exception {
+        HttpsURLConnection conn = (HttpsURLConnection) network.openConnection(
+                new URL("https://" + ip + ":8080" + path), Proxy.NO_PROXY);
         conn.setSSLSocketFactory(pinnedFactory(pin));
         // Identity is the exact certificate approved at pairing, not its DNS name.
         conn.setHostnameVerifier((hostname, session) -> {

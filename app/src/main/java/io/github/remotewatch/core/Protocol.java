@@ -18,6 +18,32 @@ public final class Protocol {
                 || (octets[0] == 192 && octets[1] == 168);
     }
 
+    /**
+     * Construct an unambiguous canonical private IPv4 address from four
+     * independent decimal input fields. Leading zeroes are parsed as decimal,
+     * not octal; the actual network address always uses canonical ASCII.
+     */
+    public static String privateIpv4FromOctets(String... fields) {
+        if (fields == null || fields.length != 4) return null;
+        StringBuilder address = new StringBuilder();
+        for (String field : fields) {
+            if (field == null) return null;
+            String value = field.trim();
+            if (value.isEmpty() || value.length() > 3) return null;
+            int octet = 0;
+            for (int i = 0; i < value.length(); i++) {
+                int digit = Character.digit(value.charAt(i), 10);
+                if (digit < 0) return null;
+                octet = octet * 10 + digit;
+            }
+            if (octet > 255) return null;
+            if (address.length() > 0) address.append('.');
+            address.append(octet);
+        }
+        String result = address.toString();
+        return privateIpv4(result) ? result : null;
+    }
+
     /** Bodyless discrete presses avoid stranded keyDown events after a disconnect. */
     public static String fireTvPath(RemoteKey key) {
         String action = switch (key) {
