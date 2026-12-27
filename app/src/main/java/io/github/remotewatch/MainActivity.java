@@ -23,6 +23,16 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.widget.FrameLayout;
+import android.text.TextUtils;
+import io.github.remotewatch.core.AppShortcut;
+import io.github.remotewatch.core.RotarySteps;
+import io.github.remotewatch.core.CardSwipe;
+import io.github.remotewatch.firetv.ShortcutStore;
+import io.github.remotewatch.ui.CardHost;
+import io.github.remotewatch.ui.RemoteDial;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -60,6 +70,15 @@ public final class MainActivity extends Activity {
     private boolean busy;
     private LinearLayout content;
     private TextView status;
+    private String statusMessage = "Ready";
+    private RemoteDial dial;
+    private enum Page { SETUP, REMOTE, MEDIA, APPS, DEVICES, SETTINGS }
+    private Page page = Page.SETUP;
+    private ShortcutStore shortcuts;
+    private final RotarySteps rotary = new RotarySteps();
+    private boolean rotaryInFlight;
+    private long lastRotaryAt;
+    private static final long ROTARY_PENDING_MS = 900L;
     private DeviceStore store;
     private WifiSession wifi;
     private final Handler idleHandler = new Handler(Looper.getMainLooper());
@@ -102,6 +121,7 @@ public final class MainActivity extends Activity {
         Diagnostics.enable(getPreferences(MODE_PRIVATE).getBoolean("dbg", true));
         Diagnostics.event("APP", "START", -1);
         store = new DeviceStore(getApplicationContext());
+        shortcuts = new ShortcutStore(getApplicationContext());
         wifi = new WifiSession(getApplicationContext());
         showSetup();
         run("Loading pairing…", store::load, saved -> {
@@ -115,6 +135,8 @@ public final class MainActivity extends Activity {
 
     private void screen(String title) {
         buttons.clear();
+        dial = null;
+        status = null;
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
@@ -124,10 +146,21 @@ public final class MainActivity extends Activity {
         content.setGravity(Gravity.CENTER_HORIZONTAL);
         content.setPadding(dp(18), dp(20), dp(18), dp(24));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        setContentView(scroll);
+        if (page == Page.SETUP) setContentView(scroll);
+        else {
+            CardHost host = new CardHost(this, false, ignored -> { if (!busy) showRemote(); });
+            host.setBackgroundColor(BG);
+            host.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+            setContentView(host);
+        }
         TextView heading = label(title, 14, ACCENT);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         content.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+        if (page != Page.SETUP) {
+            heading.setMinHeight(dp(34));
+            heading.setContentDescription(title + " · Return to remote");
+            heading.setOnClickListener(v -> { if (!busy) showRemote(); });
+        }
     }
 
     private TextView label(String text, int sp, int color) {
@@ -147,7 +180,20 @@ public final class MainActivity extends Activity {
     }
 
     private void setStatus(String text) {
-        if (status != null) status.setText(text);
+        statusMessage = text;
+        if (status != null) {
+            status.setText(page == Page.REMOTE ? compactStatus(text) : text);
+            if (page == Page.REMOTE) status.setContentDescription(text + " · Open cards");
+        }
+    }
+
+    private String compactStatus(String value) {
+        if (value.startsWith("Selected")) return "⋯ Ready";
+        if (value.startsWith("Socket sent · ")) return "⋯ " + value.substring("Socket sent · ".length());
+        if (value.startsWith("Sent · ")) return "⋯ " + value.substring("Sent · ".length());
+        if (value.startsWith("Connected")) return "⋯ Connected";
+        if (value.startsWith("Sending")) return "⋯ Sending…";
+        return "⋯ " + value;
     }
 
     private RippleDrawable surface(int fill, int radius) {
@@ -199,6 +245,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showSetup() {
+        page = Page.SETUP;
         screen("REmote Watch");
         addStatus("Choose a device or pair a TV.");
         fullButton("My devices (" + registry.devices().size() + ")", this::chooseDevice);
@@ -208,30 +255,251 @@ public final class MainActivity extends Activity {
 
     private void showRemote() {
         if (device == null || backend == null) { showSetup(); return; }
-        screen(device.name() + " ▾");
-        View heading = content.getChildAt(0);
-        heading.setContentDescription(device.name() + " · Switch device");
-        heading.setOnClickListener(v -> { if (!busy) chooseDevice(); });
-        addStatus(device.typeLabel() + " · " + device.ip());
-        addControls();
+        page = Page.REMOTE;
+        buttons.clear();
+        content = null;
+        CardHost host = new CardHost(this, true, this::openCard);
+        host.setBackgroundColor(BG);
+        dial = new RemoteDial(this, keys, this::send);
+        dial.setEnabled(!busy);
+        host.addView(dial, new FrameLayout.LayoutParams(-1, -1));
+
+        // Two compact overlays at the extreme north/south, leaving the full ring interactive.
+        int width = Math.min(getResources().getDisplayMetrics().widthPixels,
+                getResources().getDisplayMetrics().heightPixels) * 55 / 100;
+        TextView heading = label(device.name() + " ▾", 12, ACCENT);
+        heading.setSingleLine(true);
+        heading.setEllipsize(TextUtils.TruncateAt.END);
+        heading.setPadding(dp(3), 0, dp(3), 0);
+        heading.setBackground(surface(BG, 12));
+        heading.setContentDescription(device.name() + " · My devices");
+        heading.setOnClickListener(v -> { if (!busy) showDevicesCard(); });
+        FrameLayout.LayoutParams top = new FrameLayout.LayoutParams(width, dp(22), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        top.topMargin = dp(4);
+        host.addView(heading, top);
+
+        status = label(compactStatus(statusMessage), 10, MUTED);
+        status.setSingleLine(true);
+        status.setEllipsize(TextUtils.TruncateAt.END);
+        status.setPadding(dp(3), 0, dp(3), 0);
+        status.setBackground(surface(BG, 12));
+        status.setContentDescription(statusMessage + " · Open cards");
+        status.setOnClickListener(v -> { if (!busy) showCardPicker(); });
+        FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(width, dp(22), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        bottom.bottomMargin = dp(4);
+        host.addView(status, bottom);
+        setContentView(host);
+        dial.requestFocus();
     }
 
-    /** Settings are separate from the remote; opening a menu never requests Wi-Fi. */
-    private void showSettings() {
+    private void openCard(CardSwipe.Direction direction) {
         if (busy || device == null) return;
-        String ongoing = RemoteOngoing.enabled(this) && notificationsAllowed()
-                ? "Stop ongoing activity" : "Keep remote on watch";
-        new AlertDialog.Builder(this).setTitle("Settings")
-                .setItems(new String[]{"Check connection", "Manage device", ongoing, "DBG"}, (dialog, i) -> {
+        rotary.clear();
+        switch (direction) {
+            case RIGHT -> showMediaCard();
+            case LEFT -> showAppsCard();
+            case DOWN -> showDevicesCard();
+            case UP -> showSettings();
+        }
+    }
+
+    private void showCardPicker() {
+        new AlertDialog.Builder(this).setTitle("Remote cards")
+                .setItems(new String[]{"Media", "Apps", "My devices", "Settings", "Last status"}, (dialog, i) -> {
                     if (busy || device == null) return;
                     switch (i) {
-                        case 0 -> checkConnection();
-                        case 1 -> showDeviceSettings();
-                        case 2 -> toggleOngoing();
-                        case 3 -> showDebug();
+                        case 0 -> showMediaCard();
+                        case 1 -> showAppsCard();
+                        case 2 -> showDevicesCard();
+                        case 3 -> showSettings();
+                        case 4 -> new AlertDialog.Builder(this).setTitle("Status").setMessage(statusMessage)
+                                .setPositiveButton("Close", null).show();
                     }
-                })
-                .setNegativeButton("Close", null).show();
+                }).setNegativeButton("Close", null).show();
+    }
+
+    private void showMediaCard() {
+        if (busy || device == null) return;
+        if (page != Page.MEDIA) rotary.clear();
+        page = Page.MEDIA;
+        screen("‹ Media");
+        addStatus(statusMessage);
+        LinearLayout transport = row();
+        key(transport, "⏯", "Play or pause", RemoteKey.PLAY_PAUSE, true);
+        key(transport, "☰", "TV options", RemoteKey.MENU, false);
+        LinearLayout nav = row();
+        key(nav, "↶", "Back", RemoteKey.BACK, false);
+        key(nav, "⌂", "Home", RemoteKey.HOME, false);
+        if (keys.contains(RemoteKey.VOLUME_UP)) {
+            LinearLayout volume = row();
+            key(volume, "−", "Volume down", RemoteKey.VOLUME_DOWN, false);
+            key(volume, "♪", "Mute", RemoteKey.MUTE, false);
+            key(volume, "+", "Volume up", RemoteKey.VOLUME_UP, false);
+        } else {
+            fullButton("Check volume support", this::checkConnection);
+        }
+    }
+
+    private void showDevicesCard() {
+        if (busy || device == null) return;
+        rotary.clear();
+        page = Page.DEVICES;
+        screen("‹ My devices");
+        for (DeviceStore.Device item : registry.devices()) {
+            fullButton((device.id().equals(item.id()) ? "● " : "") + item.name(),
+                    () -> selectDevice(item));
+        }
+        fullButton("+ Add device", this::addDevice);
+        addStatus(statusMessage);
+    }
+
+    /** Settings are separate from the remote; opening a card never requests Wi-Fi. */
+    private void showSettings() {
+        if (busy || device == null) return;
+        rotary.clear();
+        page = Page.SETTINGS;
+        screen("‹ Settings");
+        addStatus(statusMessage);
+        fullButton("Check connection", this::checkConnection);
+        fullButton("Manage device", this::showDeviceSettings);
+        String ongoing = RemoteOngoing.enabled(this) && notificationsAllowed()
+                ? "Stop ongoing activity" : "Keep remote on watch";
+        fullButton(ongoing, () -> { toggleOngoing(); showSettings(); });
+        boolean reversed = getPreferences(MODE_PRIVATE).getBoolean("reverse_rotary", false);
+        fullButton(reversed ? "Reverse crown · On" : "Reverse crown · Off", () -> {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("reverse_rotary", !reversed).apply();
+            rotary.clear();
+            showSettings();
+        });
+        fullButton("DBG", this::showDebug);
+    }
+
+    private void showAppsCard() {
+        if (busy || device == null) return;
+        rotary.clear();
+        page = Page.APPS;
+        screen("‹ Apps");
+        addStatus(statusMessage);
+        List<AppShortcut> saved = shortcuts.load(device.id());
+        for (AppShortcut app : saved) {
+            fullButton(app.label(), () -> launchShortcut(app));
+            Button button = buttons.get(buttons.size() - 1);
+            button.setOnLongClickListener(v -> {
+                if (!busy && device != null) confirmUnpin(app);
+                return true;
+            });
+            button.setContentDescription("Launch " + app.label() + " · long press to unpin");
+        }
+        if (device.kind() == DeviceStore.Kind.FIRE_TV)
+            fullButton("Browse installed apps", this::browseApps);
+        fullButton(device.kind() == DeviceStore.Kind.GOOGLE_TV ? "+ Pin ID / link" : "+ Pin app by ID", this::addShortcut);
+        if (!saved.isEmpty()) fullButton("Manage pinned apps", this::manageShortcuts);
+    }
+
+    private void browseApps() {
+        if (busy || device == null || device.kind() != DeviceStore.Kind.FIRE_TV) return;
+        RemoteBackend target = backend;
+        DeviceStore.Device selected = device;
+        run("Reading installed apps…", target::listApps, apps -> {
+            if (target != backend || device != selected) return;
+            if (apps.isEmpty()) { setStatus("No apps returned · pin by ID."); return; }
+            Set<String> pinned = new HashSet<>();
+            for (AppShortcut app : shortcuts.load(selected.id())) pinned.add(app.target());
+            String[] labels = new String[apps.size()];
+            for (int i = 0; i < apps.size(); i++) {
+                AppShortcut app = apps.get(i);
+                labels[i] = (pinned.contains(app.target()) ? "★ " : "") + app.label();
+            }
+            setStatus(apps.size() + " apps returned");
+            new AlertDialog.Builder(this).setTitle("Select app to pin")
+                    .setItems(labels, (dialog, i) -> {
+                        if (!busy && device == selected) pinShortcut(apps.get(i));
+                    }).setNegativeButton("Cancel", null).show();
+        });
+    }
+
+    private void addShortcut() {
+        if (device == null) return;
+        String custom = device.kind() == DeviceStore.Kind.GOOGLE_TV ? "Enter ID or link…" : "Enter package ID…";
+        new AlertDialog.Builder(this).setTitle("Pin an app")
+                .setItems(new String[]{"Relay", "Kodi", "Stremio", custom}, (dialog, i) -> {
+                    if (device == null || busy) return;
+                    if (i == 0) pinShortcut(new AppShortcut("Relay", "relay.app"));
+                    else if (i == 1) pinShortcut(new AppShortcut("Kodi", "org.xbmc.kodi"));
+                    else if (i == 2) pinShortcut(new AppShortcut("Stremio", "com.stremio.one"));
+                    else enterShortcut();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void enterShortcut() {
+        DeviceStore.Device selected = device;
+        if (selected == null) return;
+        boolean google = selected.kind() == DeviceStore.Kind.GOOGLE_TV;
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(12), 0, dp(12), 0);
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setHint("Name");
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
+        form.addView(name);
+        EditText target = new EditText(this);
+        target.setSingleLine(true);
+        target.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        target.setHint(google ? "Package ID or app link" : "Package ID");
+        target.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(512)});
+        form.addView(target);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Custom shortcut").setView(form)
+                .setNegativeButton("Cancel", null).setPositiveButton("Pin", null).create();
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            if (busy || device != selected) { dialog.dismiss(); return; }
+            String value = target.getText().toString().trim();
+            if (!AppShortcut.validTarget(value, google)) { target.setError("Invalid app ID or link"); return; }
+            AppShortcut app = new AppShortcut(name.getText().toString(), value);
+            dialog.dismiss();
+            pinShortcut(app);
+        }));
+        dialog.show();
+    }
+
+    private void pinShortcut(AppShortcut app) {
+        if (busy || device == null || !AppShortcut.validTarget(app.target(),
+                device.kind() == DeviceStore.Kind.GOOGLE_TV)) return;
+        boolean saved = shortcuts.pin(device.id(), app);
+        showAppsCard();
+        setStatus(saved ? "Pinned · " + app.label() : "Maximum 12 pinned apps");
+    }
+
+    private void manageShortcuts() {
+        if (device == null) return;
+        List<AppShortcut> apps = shortcuts.load(device.id());
+        String[] labels = apps.stream().map(AppShortcut::label).toArray(String[]::new);
+        new AlertDialog.Builder(this).setTitle("Select app to unpin")
+                .setItems(labels, (dialog, i) -> confirmUnpin(apps.get(i)))
+                .setNegativeButton("Cancel", null).show();
+    }
+    private void confirmUnpin(AppShortcut app) {
+        DeviceStore.Device selected = device;
+        if (selected == null) return;
+        new AlertDialog.Builder(this).setTitle("Unpin " + app.label() + "?")
+                .setMessage("Remove shortcut from the watch only.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Unpin", (dialog, i) -> {
+                    if (device != selected || busy) return;
+                    shortcuts.unpin(selected.id(), app.target());
+                    showAppsCard();
+                    setStatus("Shortcut removed");
+                }).show();
+    }
+
+    private void launchShortcut(AppShortcut app) {
+        if (busy || !activityStarted || !interactive || backend == null) return;
+        RemoteBackend target = backend;
+        run("Launching " + app.label() + "…", () -> {
+            target.launchApp(app.target());
+            Diagnostics.event("APP_LAUNCH", "SENT", -1);
+            return true;
+        }, ignored -> setStatus("Launch request sent"));
     }
 
     private void showDeviceSettings() {
@@ -312,6 +580,11 @@ public final class MainActivity extends Activity {
             if (state.devices().stream().noneMatch(d -> d.id().equals(previous.id()))) {
                 getPreferences(MODE_PRIVATE).edit().remove("volume." + previous.id()).apply();
                 capabilityAttempted.remove(previous.id());
+                DeviceStore.Device replacement = state.at(previous.kind(), previous.ip());
+                if (replacement != null) {
+                    for (AppShortcut app : shortcuts.load(previous.id())) shortcuts.pin(replacement.id(), app);
+                }
+                shortcuts.forget(previous.id());
             }
         }
         registry = state;
@@ -334,32 +607,6 @@ public final class MainActivity extends Activity {
         setStatus("Selected · tap a key");
         if (check) capabilityAttempted.remove(active.id());
         refreshOngoing(true);
-    }
-
-    private void addControls() {
-        key(row(), "▲", "Up", RemoteKey.UP, false);
-        LinearLayout middle = row();
-        key(middle, "◀", "Left", RemoteKey.LEFT, false);
-        key(middle, "OK", "Select", RemoteKey.OK, true);
-        key(middle, "▶", "Right", RemoteKey.RIGHT, false);
-        key(row(), "▼", "Down", RemoteKey.DOWN, false);
-        LinearLayout bottom = row();
-        key(bottom, "↶", "Back", RemoteKey.BACK, false);
-        key(bottom, "⌂", "Home", RemoteKey.HOME, false);
-        key(bottom, "☰", "TV options", RemoteKey.MENU, false);
-        LinearLayout media = row();
-        key(media, "⏯", "Play or pause", RemoteKey.PLAY_PAUSE, false);
-        Button settings = button("⚙", "REmote Watch settings", false, this::showSettings);
-        settings.setTextSize(21);
-        LinearLayout.LayoutParams settingsLayout = new LinearLayout.LayoutParams(dp(46), dp(46));
-        settingsLayout.setMargins(dp(2), dp(2), dp(2), dp(2));
-        media.addView(settings, settingsLayout);
-        if (keys.contains(RemoteKey.VOLUME_UP)) {
-            LinearLayout volume = row();
-            key(volume, "−", "Volume down", RemoteKey.VOLUME_DOWN, false);
-            key(volume, "♪", "Mute", RemoteKey.MUTE, false);
-            key(volume, "+", "Volume up", RemoteKey.VOLUME_UP, false);
-        }
     }
 
     private void requestDebugWifi() {
@@ -642,6 +889,7 @@ public final class MainActivity extends Activity {
     }
 
     private void activate(DeviceStore.Device paired) {
+        resetRotary();
         closeGoogleRemote();
         device = paired;
         if (paired.kind() == DeviceStore.Kind.FIRE_TV) {
@@ -665,7 +913,8 @@ public final class MainActivity extends Activity {
                 .putBoolean("volume." + device.id(), learned.contains(RemoteKey.VOLUME_UP)).apply();
         if (!keys.equals(learned)) {
             keys = learned;
-            showRemote();
+            if (page == Page.REMOTE) showRemote();
+            else if (page == Page.MEDIA) showMediaCard();
         }
     }
 
@@ -689,6 +938,7 @@ public final class MainActivity extends Activity {
 
     private void send(RemoteKey key) {
         if (busy || !activityStarted || !interactive || backend == null || !keys.contains(key)) return;
+        rotary.clear();
         RemoteBackend target = backend;
         DeviceStore.Device selected = device;
         boolean learn = !capabilityAttempted.contains(selected.id())
@@ -720,8 +970,77 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private boolean rotaryPage() { return page == Page.REMOTE || page == Page.MEDIA; }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event.getActionMasked() != MotionEvent.ACTION_SCROLL
+                || !event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)
+                || !rotaryPage() || !hasWindowFocus() || device == null)
+            return super.dispatchGenericMotionEvent(event);
+        if (!activityStarted || !interactive || (busy && !rotaryInFlight)) return true;
+        long now = Diagnostics.now();
+        if (now - lastRotaryAt > ROTARY_PENDING_MS) rotary.clear();
+        lastRotaryAt = now;
+        float delta = event.getAxisValue(MotionEvent.AXIS_SCROLL);
+        // Rotary scroll-down is normally a negative axis delta (clockwise).
+        if (!getPreferences(MODE_PRIVATE).getBoolean("reverse_rotary", false)) delta = -delta;
+        rotary.add(delta);
+        drainRotary();
+        return true;
+    }
+
+    private record VolumeResult(boolean sent, Set<RemoteKey> learned) {}
+
+    private void drainRotary() {
+        if (busy || !activityStarted || !interactive || !rotaryPage() || backend == null || device == null || !hasWindowFocus()) {
+            if (!busy) rotary.clear();
+            return;
+        }
+        if (Diagnostics.now() - lastRotaryAt > ROTARY_PENDING_MS) { rotary.clear(); return; }
+        int step = rotary.take();
+        if (step == 0) return;
+        RemoteKey key = step > 0 ? RemoteKey.VOLUME_UP : RemoteKey.VOLUME_DOWN;
+        boolean probe = !keys.contains(key);
+        if (probe && getPreferences(MODE_PRIVATE).contains("volume." + device.id())) {
+            rotary.clear();
+            setStatus("TV volume unsupported");
+            return;
+        }
+        RemoteBackend target = backend;
+        long epoch = visibilityEpoch;
+        rotaryInFlight = true;
+        run(step > 0 ? "Volume +" : "Volume −", () -> {
+            Set<RemoteKey> learned = probe ? target.capabilities() : null;
+            if (learned != null && !learned.contains(key)) return new VolumeResult(false, learned);
+            if (epoch != visibilityEpoch) throw new java.io.IOException("Screen inactive.");
+            long start = Diagnostics.now();
+            boolean ok = false;
+            try {
+                target.press(key);
+                ok = true;
+                return new VolumeResult(true, learned);
+            } finally {
+                Diagnostics.command(target instanceof GoogleTvBackend, key, ok, Diagnostics.now() - start);
+            }
+        }, result -> {
+            rotaryInFlight = false;
+            if (target != backend) { rotary.clear(); return; }
+            rememberCapabilities(result.learned());
+            if (!result.sent()) {
+                rotary.clear();
+                setStatus("TV volume unsupported");
+                return;
+            }
+            setStatus(step > 0 ? "Volume +" : "Volume −");
+            drainRotary();
+        });
+    }
+
+    private void resetRotary() { rotary.clear(); rotaryInFlight = false; }
+
     private void setBusy(boolean value) {
         busy = value;
+        if (dial != null) dial.setEnabled(!value);
         for (Button button : buttons) button.setEnabled(!value);
     }
 
@@ -750,9 +1069,11 @@ public final class MainActivity extends Activity {
                             success.accept(result);
                         } else {
                             if (result instanceof GoogleTvPairing orphan) worker.execute(orphan::close);
+                            resetRotary();
                             setStatus("Ready · try again");
                         }
                     } catch (RuntimeException error) {
+                        resetRotary();
                         Diagnostics.failure("UI_CALLBACK", error, started);
                         setStatus("Could not update remote. Retry.");
                     } finally {
@@ -774,6 +1095,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     setBusy(false);
+                    resetRotary();
                     setStatus(error);
                     scheduleIdleRelease();
                 });
@@ -805,6 +1127,7 @@ public final class MainActivity extends Activity {
     }
 
     private void suspendNetwork() {
+        resetRotary();
         idleHandler.removeCallbacks(wifiIdleRelease);
         cancelGooglePair("Pairing cancelled · reopen and retry.");
         // The debug lease is also foreground & screen-on only.
@@ -848,6 +1171,7 @@ public final class MainActivity extends Activity {
         if (requestCode == REQUEST_NOTIFICATIONS) {
             refreshOngoing(false);
             if (!notificationsAllowed()) setStatus("Allow notifications to keep the remote on your watch face.");
+            if (page == Page.SETTINGS && !busy) showSettings();
         }
     }
 

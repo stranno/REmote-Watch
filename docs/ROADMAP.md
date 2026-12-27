@@ -188,3 +188,35 @@ Amazon Fire TV Stick (including older Fire OS), TCL Google TV, and Relay.
 - Preserve the existing D-pad, remote keys, optional volume, saved credentials,
   foreground network policy and persistent APK signing. Menus are local and
   do not initiate network work until an explicit connection action is chosen.
+
+
+## v0.1.4 — Circular navigation, rotary controls and app cards
+- Draw the disc in a lightweight native Canvas view, with accessible virtual
+  buttons for eight sectors plus OK. Tap/release sends exactly one key; drags
+  and canceled gestures do not send a direction.
+- Cross of five in-app cards: Remote at center; Media (swipe right), Apps
+  (left), My devices (down), Settings (up). Start well inside the round display;
+  no system gesture-exclusion rectangles. Secondary cards keep vertical lists
+  scrollable and return via their heading or horizontal interior swipe.
+- Consume SOURCE_ROTARY_ENCODER ACTION_SCROLL only on Remote and Media.
+  Integrate fractional steps, bound pending volume to four signed detents,
+  discard stale steps after 900 ms and cancel on screen-off/failure. Check
+  advertised volume support, provide reverse-crown setting. No timed polling.
+- Fire TV Lightning GET /v1/FireTV/appsV2 (appId/name; filter launcher tiles
+  and not-installed records), POST /v1/FireTV/app/{package}. Catalog fetched
+  on demand with a 512 KiB response bound, up to 256 valid results, no icon
+  downloads or persistent catalog. Source: hms-homelab/hms-firetv,
+  src/services/AppSyncService.cpp and README (MIT).
+- Google TV Remote v2 feature 512 and protobuf field 90 app_link. ID maps to
+  market://launch?id=..., explicit publisher links preferred if firmware/Play
+  Store opens a store instead. No installed-app enumeration in Remote v2.
+  Source: tronikos/androidtvremote2, remotemessage.proto and androidtv_remote.py.
+- Store up to 12 explicit favorites per device, preserve when re-pairing the
+  same target, remove when forgetting a device. Presets are optional, not
+  verified-installed apps; no automatic launch or replay on transport errors.
+- Preserve v0.1.3.1 TLS, idle release, ongoing activity, signing and Telegram CI.
+- Hardware acceptance: test touch sectors and system edge swipe, diagonal
+  drag cancellation, both rotary directions/rate while playing, app catalog
+  and launch on Fire TV, packet delivery and actual launch on TCL Google TV.
+- Future optional first-party Relay URI (relay://open) for reliable direct
+  launch when Google TV resolves the app's custom deep link.

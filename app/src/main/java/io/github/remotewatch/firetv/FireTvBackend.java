@@ -1,12 +1,19 @@
 package io.github.remotewatch.firetv;
 
 import io.github.remotewatch.core.Protocol;
+import io.github.remotewatch.core.AppShortcut;
 import io.github.remotewatch.core.RemoteBackend;
 import io.github.remotewatch.core.RemoteKey;
 import java.io.IOException;
 import java.util.EnumSet;
 import java.util.Set;
 import org.json.JSONObject;
+import org.json.JSONArray;
+import org.json.JSONTokener;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
 
 /**
  * LAN remote protocol, independently implemented from Firehose Remote's
@@ -82,6 +89,44 @@ public final class FireTvBackend implements RemoteBackend {
             keys.add(RemoteKey.MUTE);
         }
         return keys;
+    }
+
+    /** Community-documented Lightning endpoints (hms-homelab/hms-firetv, MIT).
+     * Catalog is explicitly requested and bounded; icon URLs are ignored.
+     */
+    @Override public List<AppShortcut> listApps() throws Exception {
+        String reply = transport.request(device.ip(), device.fingerprint(), "GET", "/v1/FireTV/appsV2",
+                device.token(), null, 512 * 1024);
+        return parseApps(reply);
+    }
+
+    static List<AppShortcut> parseApps(String reply) throws Exception {
+        Object root = new JSONTokener(reply).nextValue();
+        JSONArray array = root instanceof JSONArray list ? list : null;
+        if (root instanceof JSONObject object) {
+            for (String wrapper : new String[]{"apps", "appsV2", "result"}) {
+                array = object.optJSONArray(wrapper);
+                if (array != null) break;
+            }
+        }
+        if (array == null) throw new IOException("Unexpected TV app catalogue.");
+        List<AppShortcut> output = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < array.length() && output.size() < 256; i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item == null || item.optBoolean("isShortcutApp", false)
+                    || !item.optBoolean("isInstalled", true)) continue;
+            String id = item.optString("appId", "");
+            if (!AppShortcut.packageId(id) || !seen.add(id)) continue;
+            output.add(new AppShortcut(item.optString("name", id), id));
+        }
+        output.sort(Comparator.comparing(AppShortcut::label, String.CASE_INSENSITIVE_ORDER));
+        return output;
+    }
+
+    @Override public void launchApp(String target) throws Exception {
+        if (!AppShortcut.packageId(target)) throw new IOException("Use a Fire TV package ID.");
+        transport.request(device.ip(), device.fingerprint(), "POST", "/v1/FireTV/app/" + target, device.token(), null);
     }
 
     @Override public void press(RemoteKey key) throws Exception {

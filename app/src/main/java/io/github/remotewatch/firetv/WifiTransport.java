@@ -118,13 +118,18 @@ final class WifiTransport {
     }
 
     String request(String ip, String pin, String method, String path, String token, String body) throws Exception {
+        return request(ip, pin, method, path, token, body, MAX_RESPONSE);
+    }
+
+    String request(String ip, String pin, String method, String path, String token, String body,
+                   int maxResponse) throws Exception {
         if (!Protocol.privateIpv4(ip) || pin == null || !pin.matches("[A-F0-9]{64}"))
             throw new IOException("Invalid device or certificate pin.");
         Network network = session.acquire();
         dial.ensureReady(network, ip);
         long started = Diagnostics.now();
         try {
-            String result = requestReady(network, ip, pin, method, path, token, body);
+            String result = requestReady(network, ip, pin, method, path, token, body, maxResponse);
             dial.noteSuccess(network, ip);
             Diagnostics.event("HTTPS", "OK", Diagnostics.now() - started);
             return result;
@@ -136,7 +141,7 @@ final class WifiTransport {
     }
 
     private String requestReady(Network network, String ip, String pin, String method, String path,
-                                String token, String body) throws Exception {
+                                String token, String body, int maxResponse) throws Exception {
         HttpsURLConnection conn = (HttpsURLConnection) network.openConnection(
                 new URL("https://" + ip + ":8080" + path), Proxy.NO_PROXY);
         conn.setSSLSocketFactory(pinnedFactory(pin));
@@ -169,7 +174,7 @@ final class WifiTransport {
                 byte[] buffer = new byte[2048];
                 int n;
                 while ((n = in.read(buffer)) != -1) {
-                    if (out.size() + n > MAX_RESPONSE) throw new IOException("Response too large.");
+                    if (out.size() + n > maxResponse) throw new IOException("Response too large.");
                     out.write(buffer, 0, n);
                 }
                 return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);

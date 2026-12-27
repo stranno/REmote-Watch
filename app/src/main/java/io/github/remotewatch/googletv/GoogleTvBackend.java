@@ -2,6 +2,7 @@ package io.github.remotewatch.googletv;
 
 import android.net.Network;
 import io.github.remotewatch.core.Diagnostics;
+import io.github.remotewatch.core.AppShortcut;
 import io.github.remotewatch.core.RemoteBackend;
 import io.github.remotewatch.core.RemoteKey;
 import io.github.remotewatch.firetv.DeviceStore;
@@ -48,6 +49,13 @@ public final class GoogleTvBackend implements RemoteBackend {
             throw new IOException("TV does not advertise volume control.");
         // Never replay an input after an ambiguous write failure.
         try { s.send(GoogleTvWire.press(key)); }
+        catch (IOException e) { s.close(); throw e; }
+    }
+    @Override public void launchApp(String target) throws Exception {
+        if (!AppShortcut.validTarget(target, true)) throw new IOException("Invalid app ID or link.");
+        Session s = connected();
+        if ((s.features & GoogleTvWire.APP_LINK) == 0) throw new IOException("TV does not advertise app launch.");
+        try { s.send(GoogleTvWire.launchApp(target)); }
         catch (IOException e) { s.close(); throw e; }
     }
     private Session connected() throws Exception {

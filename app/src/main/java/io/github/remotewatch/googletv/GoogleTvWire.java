@@ -1,6 +1,7 @@
 package io.github.remotewatch.googletv;
 
 import io.github.remotewatch.core.RemoteKey;
+import io.github.remotewatch.core.AppShortcut;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
@@ -23,8 +24,8 @@ import java.util.List;
  */
 final class GoogleTvWire {
     static final int MAX_FRAME = 65536;
-    static final int FEATURES = 1 | 2 | 32 | 64; // ping, key, power, volume
-    static final int KEY = 2, VOLUME = 64;
+    static final int FEATURES = 1 | 2 | 32 | 64 | 512; // ping, key, power, volume, app link
+    static final int KEY = 2, VOLUME = 64, APP_LINK = 512;
     private GoogleTvWire() {}
     static final class Builder {
         private final ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -156,6 +157,9 @@ final class GoogleTvWire {
     }
     static byte[] pong(long id) {
         return new Builder().nested(9, new Builder().number(1, id)).build();
+    }
+    static byte[] launchApp(String target) {
+        return new Builder().nested(90, new Builder().text(1, AppShortcut.googleLink(target))).build();
     }
     static byte[] press(RemoteKey key) {
         int code = switch (key) {

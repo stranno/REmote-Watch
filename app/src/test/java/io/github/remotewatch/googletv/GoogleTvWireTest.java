@@ -32,6 +32,13 @@ public class GoogleTvWireTest {
                 GoogleTvWire.parse(GoogleTvWire.configure(99)), 1));
         assertEquals(99, GoogleTvWire.number(cfg, 1));
     }
+    @Test public void appLinksUseNegotiatedFeatureAndField90() throws Exception {
+        assertTrue((GoogleTvWire.FEATURES & GoogleTvWire.APP_LINK) != 0);
+        List<GoogleTvWire.Field> fields = GoogleTvWire.parse(GoogleTvWire.launchApp("relay.app"));
+        List<GoogleTvWire.Field> nested = GoogleTvWire.parse(GoogleTvWire.nested(fields, 90));
+        assertEquals("market://launch?id=relay.app", new String(GoogleTvWire.nested(nested, 1),
+                java.nio.charset.StandardCharsets.UTF_8));
+    }
     @Test public void framingSupportsMultipleAndLargeMessages() throws Exception {
         byte[] first = GoogleTvWire.press(RemoteKey.UP), second = new byte[300];
         Arrays.fill(second, (byte) 42);

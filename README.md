@@ -2,14 +2,33 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.3.1** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.4** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
-on-screen code. Tap the active device name to switch TVs or add a new device.
-Basic navigation and play/pause are supported; additional volume controls appear
-when advertised by a TV. Use the gear beside play/pause to open **Settings**.
-**Check connection** refreshes capabilities; **Manage device** contains rename,
-IP, re-pair and forget. Ongoing activity and DBG are also in Settings.
-No phone companion, developer settings on the TV, ADB control, or cloud.
+on-screen code. The home card is a full circular remote: eight sectors for
+directions, Back, Home, options and play/pause, plus OK in the centre.
+
+Swipe from inside the disc (not the bezel): right for Media, left for Apps,
+down for My devices, up for Settings. Return by tapping a card's heading or
+swiping horizontally inside it. The device name opens My devices; the small
+status strip opens all cards and Last status. Native edge gestures are not
+excluded. These are in-app pages, not system-installed Wear Tiles.
+
+Rotate the bezel/crown on Remote or Media to adjust TV volume when advertised.
+The first use checks support if unknown. Settings can reverse direction;
+other cards keep their usual list navigation. The bounded volume queue is
+dropped on inactivity, cancellation or failure, never replayed.
+
+**Apps** saves up to 12 user-selected favourites per TV. Fire TV can request
+its reported installed app catalogue using Browse installed apps and launch
+by package ID; not every firmware returns every built-in app. Google TV uses
+Remote v2 app links: package names are mapped to market launch links, which
+may instead open the Play Store on some devices. For Google TV prefer a
+publisher-provided deep link if the package launch fails. Remote v2 has no
+installed-app catalogue. Both can pin a manually entered ID; Relay, Kodi and
+Stremio are optional presets, not assumed installed. Press a pinned app to
+launch; long-press or Manage pinned apps to unpin. No catalog polling, icon
+downloads, ADB, TV-side companion or cloud. A successful socket write is not
+proof that an app opened.
 
 A selected TV is remembered, but selecting it does not open a connection.
 The watch requests its own saved Wi-Fi network on input, discovery or an
