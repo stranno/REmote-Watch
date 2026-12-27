@@ -170,7 +170,7 @@ public final class WifiSession {
      * Return a directly routed Wi-Fi Network, waiting for acquisition if needed.
      * Each wait is bounded, including after a lost connection. No polling.
      */
-    Network acquire() throws IOException {
+    public Network acquire() throws IOException {
         ConnectivityManager.NetworkCallback old = null;
         synchronized (lock) {
             if (!foreground) throw new IOException("Remote inactive; reopen it and retry.");

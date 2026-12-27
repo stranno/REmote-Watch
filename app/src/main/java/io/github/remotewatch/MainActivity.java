@@ -40,6 +40,9 @@ import io.github.remotewatch.core.RemoteKey;
 import io.github.remotewatch.firetv.DeviceStore;
 import io.github.remotewatch.firetv.FireTvBackend;
 import io.github.remotewatch.firetv.WifiSession;
+import io.github.remotewatch.googletv.GoogleTvBackend;
+import io.github.remotewatch.googletv.GoogleTvPairing;
+import io.github.remotewatch.googletv.GoogleTvDiscovery;
 import java.util.ArrayList;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -66,7 +69,10 @@ public final class MainActivity extends Activity {
     private boolean debugWifi;
     private long debugWifiUntil;
     private final Runnable wifiIdleRelease = () -> {
-        if (!busy && !debugWifi && wifi != null) wifi.releaseIdle();
+        if (!busy && !debugWifi && wifi != null && this.pendingGooglePair == null) {
+            closeGoogleRemote();
+            wifi.releaseIdle();
+        }
     };
     private final Runnable debugWifiExpiry = () -> {
         if (debugWifi) {
@@ -95,7 +101,12 @@ public final class MainActivity extends Activity {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         Diagnostics.event("HID_PAIR_WINDOW", "ENDED", -1);
     };
-    private FireTvBackend.Device device;
+    private DeviceStore.Device device;
+    private DeviceStore.State registry = new DeviceStore.State(java.util.Collections.emptyList(), null);
+    private GoogleTvPairing pendingGooglePair;
+    private AlertDialog googlePairDialog;
+    private final Runnable googlePairExpiry = () -> cancelGooglePair("Pairing expired. Request a new code.");
+    private boolean activityStarted;
     private Set<RemoteKey> keys = FireTvBackend.basicKeys();
 
     @Override public void onCreate(Bundle bundle) {
@@ -107,12 +118,7 @@ public final class MainActivity extends Activity {
         wifi = new WifiSession(getApplicationContext());
         showSetup();
         run("Loading pairing…", store::load, saved -> {
-            if (saved != null) {
-                activate(saved);
-                checkConnection();
-            } else {
-                setStatus("Pair an awake Fire TV.");
-            }
+            applyRegistry(saved, true);
         });
     }
 
@@ -211,39 +217,105 @@ public final class MainActivity extends Activity {
 
     private void showSetup() {
         screen("REmote Watch");
-        addStatus("Pair an awake Fire TV.");
-        TextView info = label("The watch will request its own Wi-Fi connection.", 13, Color.WHITE);
-        content.addView(info);
-        fullButton("Discover Fire TV", this::discover);
-        fullButton("Manual IP", this::askIp);
-        fullButton("Bluetooth HID", this::enterHid);
-        fullButton("Bluetooth LE HID", this::enterBle);
+        addStatus("Choose a device or pair a TV.");
+        fullButton("My devices (" + registry.devices().size() + ")", this::chooseDevice);
+        fullButton("Add device", this::addDevice);
+        fullButton("Bluetooth HID (experimental)", this::enterHid);
+        fullButton("Bluetooth LE (experimental)", this::enterBle);
         fullButton("DBG", this::showDebug);
-        if (device != null) fullButton("Return to remote", this::showRemote);
     }
 
     private void showRemote() {
-        if (device == null || backend == null) { showSetup(); return; }
-        screen("Fire TV");
-        addStatus(backend.name());
+        if (device == null || backend == null || bluetoothBackend(backend)) { showSetup(); return; }
+        screen(device.name() + " ▾");
+        View heading = content.getChildAt(0);
+        heading.setContentDescription(device.name() + " · Switch device");
+        heading.setOnClickListener(v -> { if (!busy) chooseDevice(); });
+        addStatus(device.typeLabel() + " · " + device.ip());
         addControls();
+        fullButton("Switch device", this::chooseDevice);
         fullButton("Check connection", this::checkConnection);
-        fullButton("Discover Fire TV", this::discover);
-        fullButton("Pair another / reset", this::askIp);
-        fullButton("Bluetooth HID", this::enterHid);
-        fullButton("Bluetooth LE HID", this::enterBle);
+        fullButton("Add device", this::addDevice);
+        fullButton("Rename device", this::renameDevice);
+        fullButton("Change IP", () -> askIp(device.kind(), device.name(), true));
+        fullButton("Re-pair this TV", () -> pairAtIp(device.kind(), device.ip(), device.name()));
+        fullButton("Forget device", () -> {
+            DeviceStore.Device selected = device;
+            new AlertDialog.Builder(this).setTitle("Forget " + selected.name() + "?")
+                    .setMessage("Remove only this watch's saved pairing. Other devices are kept.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Forget", (dialog, which) -> run("Forgetting device…",
+                            () -> store.forget(selected.id()), state -> applyRegistry(state, true))).show();
+        });
+        fullButton("Experimental Bluetooth", () -> new AlertDialog.Builder(this)
+                .setTitle("Experimental")
+                .setItems(new String[]{"Classic HID", "BLE HID"}, (d, i) -> {
+                    if (i == 0) enterHid(); else enterBle();
+                }).setNegativeButton("Cancel", null).show());
         fullButton("DBG", this::showDebug);
-        fullButton("Forget device", () -> new AlertDialog.Builder(this)
-                .setTitle("Forget Fire TV?")
-                .setMessage("Remove the saved pairing from this watch. Pair again to reconnect.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Forget", (dialog, which) -> {
-                    store.clear();
-                    device = null;
-                    backend = null;
-                    keys = FireTvBackend.basicKeys();
-                    showSetup();
-                }).show());
+    }
+
+    private void chooseDevice() {
+        List<DeviceStore.Device> choices = registry.devices();
+        if (choices.isEmpty()) { addDevice(); return; }
+        String[] labels = new String[choices.size() + 1];
+        for (int i = 0; i < choices.size(); i++) {
+            DeviceStore.Device d = choices.get(i);
+            labels[i] = (device != null && device.id().equals(d.id()) ? "● " : "") + d.label();
+        }
+        labels[choices.size()] = "+ Add device";
+        new AlertDialog.Builder(this).setTitle("My devices").setItems(labels, (dialog, i) -> {
+            if (i == choices.size()) addDevice();
+            else selectDevice(choices.get(i));
+        }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void selectDevice(DeviceStore.Device selected) {
+        run("Selecting device…", () -> store.select(selected.id()), state -> applyRegistry(state, true));
+    }
+
+    private void addDevice() {
+        new AlertDialog.Builder(this).setTitle("Add device")
+                .setItems(new String[]{"Discover Fire TV", "Discover Google TV", "Fire TV · manual IP", "Google TV · manual IP"},
+                        (d, i) -> {
+                            if (i == 0) discover();
+                            else if (i == 1) discoverGoogle();
+                            else askIp(i == 2 ? DeviceStore.Kind.FIRE_TV : DeviceStore.Kind.GOOGLE_TV, null, false);
+                        }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void renameDevice() {
+        DeviceStore.Device selected = device;
+        if (selected == null) return;
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setText(selected.name());
+        name.setSelectAllOnFocus(true);
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(50)});
+        new AlertDialog.Builder(this).setTitle("Device name").setView(name)
+                .setNegativeButton("Cancel", null).setPositiveButton("Save", (d, w) -> {
+                    DeviceStore.Device renamed = selected.withName(name.getText().toString());
+                    run("Saving name…", () -> store.update(renamed), state -> applyRegistry(state, true));
+                }).show();
+    }
+
+    private void closeGoogleRemote() {
+        if (backend instanceof GoogleTvBackend google) google.close();
+    }
+
+    private void applyRegistry(DeviceStore.State state, boolean check) {
+        registry = state;
+        DeviceStore.Device active = state.active();
+        if (active == null) {
+            closeGoogleRemote();
+            device = null;
+            backend = null;
+            keys = FireTvBackend.basicKeys();
+            showSetup();
+            return;
+        }
+        activate(active);
+        if (check) checkConnection();
     }
 
     private void addControls() {
@@ -344,11 +416,27 @@ public final class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Choose Fire TV")
                     .setItems(labels, (d, i) -> {
                         String ip = candidates.get(i).ip;
-                        if (device != null && ip.equals(device.ip())) {
-                            activate(device);
-                            checkConnection(); // retain previously pinned identity
-                        } else pairAtIp(ip);
+                        DeviceStore.Device previous = registry.at(DeviceStore.Kind.FIRE_TV, ip);
+                        if (previous != null) selectDevice(previous);
+                        else pairAtIp(DeviceStore.Kind.FIRE_TV, ip, candidates.get(i).name);
                     }).setNegativeButton("Cancel", null).show();
+        });
+    }
+
+    private void discoverGoogle() {
+        run("Discovering Google TV…", () -> GoogleTvDiscovery.scan(getApplicationContext(), wifi), candidates -> {
+            if (candidates.isEmpty()) {
+                setStatus("No Google TV found · try manual IP.");
+                return;
+            }
+            String[] labels = new String[candidates.size()];
+            for (int i = 0; i < labels.length; i++) labels[i] = candidates.get(i).label();
+            new AlertDialog.Builder(this).setTitle("Choose Google TV").setItems(labels, (d, i) -> {
+                GoogleTvDiscovery.Candidate candidate = candidates.get(i);
+                DeviceStore.Device previous = registry.at(DeviceStore.Kind.GOOGLE_TV, candidate.ip());
+                if (previous != null) selectDevice(previous);
+                else pairAtIp(DeviceStore.Kind.GOOGLE_TV, candidate.ip(), candidate.name());
+            }).setNegativeButton("Cancel", null).show();
         });
     }
 
@@ -367,6 +455,7 @@ public final class MainActivity extends Activity {
         if (hid != null) hid.close();
         endBleWakeWindow();
         if (ble != null) { ble.close(); ble = null; }
+        closeGoogleRemote();
         if (!debugWifi) wifi.releaseIdle();
         hid = new HidBackend(this, hidMode, message -> runOnUiThread(() -> {
             if (hid != null && backend == hid && !isDestroyed() && !busy) setStatus(message);
@@ -394,7 +483,7 @@ public final class MainActivity extends Activity {
                     ignored -> setStatus("Disconnect requested."));
         });
         fullButton("Retry HID", this::enterHid);
-        fullButton("Return to Fire TV", this::leaveHid);
+        fullButton("Return to Wi-Fi", this::leaveHid);
         fullButton("DBG", this::showDebug);
     }
 
@@ -449,6 +538,7 @@ public final class MainActivity extends Activity {
         if (hid != null) { hid.close(); hid = null; }
         endBleWakeWindow();
         if (ble != null) ble.close();
+        closeGoogleRemote();
         if (!debugWifi) wifi.releaseIdle();
         ble = new BleHidBackend(this, message -> runOnUiThread(() -> {
             if (ble != null && backend == ble && !isDestroyed()) {
@@ -478,7 +568,7 @@ public final class MainActivity extends Activity {
                 .setMessage("Other approved hosts and system pairing are not removed.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Forget", (dialog, which) -> { if (ble != null) ble.forgetApproval(); }).show());
-        fullButton("Return to Fire TV", this::leaveBle);
+        fullButton("Return to Wi-Fi", this::leaveBle);
         fullButton("DBG", this::showDebug);
         ble.open();
     }
@@ -778,15 +868,23 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void pairAtIp(String ip) {
-        run("Wi-Fi / DIAL / TV TLS…", () -> FireTvBackend.inspect(wifi, ip),
-                fingerprint -> {
-                    setStatus("Wi-Fi ready · " + wifi.lastAcquisitionMs() + " ms");
-                    confirmCertificate(ip, fingerprint);
-                });
+    private void pairAtIp(DeviceStore.Kind kind, String ip, String name) {
+        if (kind == DeviceStore.Kind.GOOGLE_TV) {
+            closeGoogleRemote();
+            run("Requesting Google TV code…", () -> GoogleTvPairing.begin(wifi, ip, name), pairing -> {
+                if (!activityStarted) { worker.execute(pairing::close); setStatus("Pairing cancelled. Reopen and retry."); return; }
+                askGoogleCode(pairing);
+            });
+        } else {
+            run("Wi-Fi / DIAL / TV TLS…", () -> FireTvBackend.inspect(wifi, ip),
+                    fingerprint -> {
+                        setStatus("Wi-Fi ready · " + wifi.lastAcquisitionMs() + " ms");
+                        confirmCertificate(ip, fingerprint, name);
+                    });
+        }
     }
 
-    private void askIp() {
+    private void askIp(DeviceStore.Kind kind, String name, boolean edit) {
         if (busy) return;
 
         // A watch IME can be awkward when a text field requires three dots.
@@ -796,7 +894,7 @@ public final class MainActivity extends Activity {
         form.setPadding(dp(16), dp(2), dp(16), dp(4));
         form.addView(label("Enter the four IP numbers", 12, MUTED));
         EditText[] fields = new EditText[4];
-        String[] preset = device == null ? new String[]{"192", "168", "1", ""} : device.ip().split("\\.");
+        String[] preset = edit && device != null ? device.ip().split("\\.") : new String[]{"192", "168", "1", ""};
         LinearLayout pair = null;
 
         for (int i = 0; i < fields.length; i++) {
@@ -825,7 +923,7 @@ public final class MainActivity extends Activity {
         }
         for (int i = 0; i < 3; i++) fields[i].setNextFocusForwardId(fields[i + 1].getId());
 
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Fire TV IPv4")
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle((kind == DeviceStore.Kind.FIRE_TV ? "Fire TV" : "Google TV") + " IPv4")
                 .setView(form).setNegativeButton("Cancel", null)
                 .setPositiveButton("Next", null).create();
         dialog.setOnShowListener(v -> {
@@ -839,7 +937,14 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 dialog.dismiss();
-                pairAtIp(ip);
+                if (edit && device != null) {
+                    DeviceStore.Device updated = device.withIp(ip);
+                    run("Saving IP…", () -> store.update(updated), state -> applyRegistry(state, true));
+                } else {
+                    DeviceStore.Device previous = registry.at(kind, ip);
+                    if (previous != null) selectDevice(previous);
+                    else pairAtIp(kind, ip, name);
+                }
             });
             fields[3].setOnEditorActionListener((view, actionId, event) -> {
                 if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -853,7 +958,7 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
-    private void confirmCertificate(String ip, String fingerprint) {
+    private void confirmCertificate(String ip, String fingerprint, String name) {
         String formatted = fingerprint.replaceAll("(.{16})(?!$)", "$1\n");
         new AlertDialog.Builder(this).setTitle("Trust this Fire TV?")
                 .setMessage(ip + "\nSHA-256:\n" + formatted
@@ -864,10 +969,10 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Request PIN", (d, w) -> run("Requesting TV PIN…", () -> {
                     FireTvBackend.requestPin(wifi, ip, fingerprint);
                     return true;
-                }, ignored -> askPin(ip, fingerprint))).show();
+                }, ignored -> askPin(ip, fingerprint, name))).show();
     }
 
-    private void askPin(String ip, String fingerprint) {
+    private void askPin(String ip, String fingerprint, String name) {
         setStatus("Read PIN from your TV.");
         EditText pin = new EditText(this);
         pin.setSingleLine(true);
@@ -883,20 +988,75 @@ public final class MainActivity extends Activity {
             dialog.dismiss();
             run("Verifying PIN…", () -> {
                 FireTvBackend.Device paired = FireTvBackend.verifyPin(wifi, ip, fingerprint, value);
-                store.save(paired);
-                return paired;
-            }, paired -> {
-                activate(paired);
-                checkConnection();
-            });
+                return store.save(DeviceStore.fireTv(paired, name));
+            }, state -> applyRegistry(state, true));
         }));
         dialog.show();
     }
 
-    private void activate(FireTvBackend.Device paired) {
+    private void askGoogleCode(GoogleTvPairing pairing) {
+        pendingGooglePair = pairing;
+        idleHandler.removeCallbacks(wifiIdleRelease);
+        idleHandler.postDelayed(googlePairExpiry, 90_000L);
+        setStatus("Read the six-character code from your TV.");
+        EditText code = new EditText(this);
+        code.setSingleLine(true);
+        code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        code.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.AllCaps(),
+                new android.text.InputFilter.LengthFilter(6)});
+        code.setHint("A1B2C3");
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Google TV code")
+                .setView(code).setNegativeButton("Cancel", null).setPositiveButton("Pair", null).create();
+        googlePairDialog = dialog;
+        dialog.setOnDismissListener(d -> {
+            if (pendingGooglePair == pairing) cancelGooglePair("Pairing cancelled.");
+        });
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            String value = code.getText().toString().trim();
+            if (!value.matches("[0-9A-Fa-f]{6}")) { code.setError("Six hexadecimal characters required."); return; }
+            pendingGooglePair = null;
+            googlePairDialog = null;
+            idleHandler.removeCallbacks(googlePairExpiry);
+            dialog.dismiss();
+            run("Verifying TV code…", () -> {
+                try (GoogleTvPairing attempt = pairing) {
+                    DeviceStore.Device paired = attempt.finish(value);
+                    DeviceStore.State state = store.save(paired);
+                    attempt.retain();
+                    return state;
+                }
+            }, state -> applyRegistry(state, true));
+        }));
+        dialog.show();
+        if (dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private void cancelGooglePair(String message) {
+        GoogleTvPairing old = pendingGooglePair;
+        pendingGooglePair = null;
+        AlertDialog dialog = googlePairDialog;
+        googlePairDialog = null;
+        idleHandler.removeCallbacks(googlePairExpiry);
+        if (dialog != null) dialog.dismiss();
+        if (old != null) {
+            // KeyStore deletion and TLS close never run on the UI thread.
+            worker.execute(old::close);
+            setStatus(message);
+            if (activityStarted) scheduleIdleRelease();
+        }
+    }
+
+    private void activate(DeviceStore.Device paired) {
+        closeGoogleRemote();
         device = paired;
-        backend = new FireTvBackend(wifi, paired);
-        keys = FireTvBackend.basicKeys();
+        if (paired.kind() == DeviceStore.Kind.FIRE_TV) {
+            backend = new FireTvBackend(wifi, paired.fireTv());
+            keys = FireTvBackend.basicKeys();
+        } else {
+            backend = new GoogleTvBackend(wifi, paired);
+            keys = GoogleTvBackend.basicKeys();
+        }
         showRemote();
     }
 
@@ -914,7 +1074,8 @@ public final class MainActivity extends Activity {
         run("Checking connection…", () -> {
             target.ping();
             try { return new Check(target.capabilities(), true); }
-            catch (Exception ignored) { return new Check(FireTvBackend.basicKeys(), false); }
+            catch (Exception ignored) { return new Check(target instanceof GoogleTvBackend
+                    ? GoogleTvBackend.basicKeys() : FireTvBackend.basicKeys(), false); }
         }, result -> {
             keys = result.keys;
             showRemote();
@@ -933,9 +1094,9 @@ public final class MainActivity extends Activity {
                 ok = true;
                 return Diagnostics.now() - start;
             } finally {
-                Diagnostics.command(bluetoothBackend(target), key, ok, Diagnostics.now() - start);
+                Diagnostics.command(bluetoothBackend(target), target instanceof GoogleTvBackend, key, ok, Diagnostics.now() - start);
             }
-        }, elapsed -> setStatus((bluetoothBackend(target) ? "HID accepted · " : "Sent · ") + elapsed + " ms"));
+        }, elapsed -> setStatus((bluetoothBackend(target) ? "HID accepted · " : target instanceof GoogleTvBackend ? "Socket sent · " : "Sent · ") + elapsed + " ms"));
     }
 
     private void setBusy(boolean value) {
@@ -954,7 +1115,11 @@ public final class MainActivity extends Activity {
                 T result = operation.call();
                 Diagnostics.event("OPERATION", "OK", Diagnostics.now() - started);
                 runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
+                    if (isFinishing() || isDestroyed()) {
+                        if (result instanceof GoogleTvPairing orphan)
+                            new Thread(orphan::close, "GoogleTV-pair-cleanup").start();
+                        return;
+                    }
                     setBusy(false);
                     success.accept(result);
                     scheduleIdleRelease();
@@ -983,11 +1148,12 @@ public final class MainActivity extends Activity {
 
     private void scheduleIdleRelease() {
         idleHandler.removeCallbacks(wifiIdleRelease);
-        if (!busy && !debugWifi) idleHandler.postDelayed(wifiIdleRelease, WIFI_IDLE_MS);
+        if (!busy && !debugWifi && pendingGooglePair == null) idleHandler.postDelayed(wifiIdleRelease, WIFI_IDLE_MS);
     }
 
     @Override protected void onStart() {
         super.onStart();
+        activityStarted = true;
         wifi.start();
         if (debugWifi) {
             if (Diagnostics.now() >= debugWifiUntil) setDebugWifi(false);
@@ -998,16 +1164,21 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        activityStarted = false;
+        cancelGooglePair("Pairing cancelled · reopen and retry.");
+        wifi.stop();
+        closeGoogleRemote();
         endBleWakeWindow();
         cancelHostScan();
         idleHandler.removeCallbacks(wifiIdleRelease);
-        wifi.stop();
         if (hid != null) hid.suspend();
         if (ble != null) ble.suspend();
         super.onStop();
     }
 
     @Override protected void onDestroy() {
+        cancelGooglePair("Pairing cancelled.");
+        closeGoogleRemote();
         endBleWakeWindow();
         cancelHostScan();
         idleHandler.removeCallbacks(wifiIdleRelease);

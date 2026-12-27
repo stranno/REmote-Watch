@@ -280,3 +280,45 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Test with the Watch7 visible and no repeated button presses for one minute.
   Compare TARGET/PEER, BACKGROUND, DIRECT_FALLBACK_SCHEDULE, and GATT callbacks.
   No changes to the saved host registry, CCC handling, report map, or signing.
+
+## Multiple Wi-Fi devices and Android TV Remote v2 (0.1.2)
+- Prioritize Wi-Fi over further experimental HID investigation. Keep Classic
+  and BLE backends unchanged and accessible under Experimental Bluetooth.
+- Migrate the original encrypted Fire TV pairing to a multi-device AES-GCM
+  registry, keeping its token and certificate fingerprint. A successful
+  registry write removes the old record. The selected ID survives process
+  restarts. Add, rename, switch, change IPv4, re-pair, or forget devices
+  individually; old pairings are not replaced until a new pairing succeeds.
+- Google TV: discover _androidtvremote2._tcp on the directly requested watch
+  Wi-Fi (Android 13+); manual private IPv4 is supported on all app-supported
+  releases. Pair over TLS on 6467 using the six-character on-screen hex code.
+  One RSA client key per TV in AndroidKeyStore; pin the server's public key
+  after the code proves its identity. Never send the code or key to a cloud
+  service. Remote TLS session on 6466 handles configuration, capabilities,
+  server ping and discrete Android keycodes; only request volume controls
+  when advertised. The single selected session is closed on switch, Wi-Fi
+  idle release, or activity stop. Do not retry an ambiguously sent key.
+- Protocol references: https://github.com/tronikos/androidtvremote2 (Apache-2.0;
+  pairing.py, remote.py, polo.proto, remotemessage.proto, base.py), and
+  https://android.googlesource.com/platform/external/google-tv-pairing-protocol/
+  A minimal independently written varint/protobuf subset avoids adding a
+  serialization runtime; source references and protocol field names are
+  retained in the code. No dependency on ADB, a phone app, or TV-side Probe.
+- Discovery is a bounded explicit operation. Manual IP remains the fallback;
+  saved addresses are not silently reassigned on DHCP changes.
+- DBG separates Fire TV HTTP completion times, Google TV socket write times
+  (not render/ack times), and Bluetooth report times.
+- Existing APK signing and CI/Telegram settings stay unchanged.
+- Verify in this order on actual hardware:
+  1. Update over 0.1.1.11 without uninstalling; the saved Fire TV appears
+     immediately and still controls the TV.
+  2. Add device -> Discover Google TV, or Google TV manual IP. Enter TV
+     code; expect GTV_PAIR CODE_REQUESTED, ACCEPTED and GTV_REMOTE READY.
+  3. Test D-pad, Back/Home, play/pause, volume (if supported). Switch
+     Fire TV -> Google TV -> Fire TV; no new code should be needed.
+  4. Close/reopen app and verify last selected device persists. Leave remote
+     idle for 45 s, then issue a new key. Check that the selected TV reconnects.
+  5. Rename one device; forget only a deliberately expendable pairing.
+- Unverified on real TVs: OEM Remote Service availability, discovery on
+  Samsung Wear OS, Keystore TLS client authentication and server key
+  continuity across pairing/control ports. No hardware testing yet.
