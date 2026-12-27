@@ -1,8 +1,8 @@
 package io.github.remotewatch.core;
 
-/** Local card gestures. Right-to-left deliberately has no binding: it belongs to Wear OS. */
+/** Local card gestures. Left-to-right deliberately has no binding: it belongs to Wear OS. */
 public final class CardSwipe {
-    public enum Direction { RIGHT, UP, DOWN }
+    public enum Direction { LEFT, UP, DOWN }
 
     public enum Destination {
         DISABLED("Disabled"), REMOTE("Remote"), MEDIA("Media"), APPS("Apps"),
@@ -12,8 +12,8 @@ public final class CardSwipe {
     }
 
     public enum Binding {
-        RIGHT("→", Destination.MEDIA), UP("↑", Destination.SETTINGS),
-        DOWN("↓", Destination.DEVICES), CARD_RIGHT("→", Destination.REMOTE);
+        LEFT("←", Destination.MEDIA), UP("↑", Destination.SETTINGS),
+        DOWN("↓", Destination.DEVICES), CARD_LEFT("←", Destination.REMOTE);
         public final String symbol;
         public final Destination defaultTarget;
         Binding(String symbol, Destination defaultTarget) {
@@ -21,6 +21,14 @@ public final class CardSwipe {
             this.defaultTarget = defaultTarget;
         }
         public String preferenceKey() { return "gesture." + name(); }
+        /** Preserve the old horizontal destination when the direction was corrected. */
+        public String previousPreferenceKey() {
+            return switch (this) {
+                case LEFT -> "gesture.RIGHT";
+                case CARD_LEFT -> "gesture.CARD_RIGHT";
+                default -> preferenceKey();
+            };
+        }
         public Destination target(String saved) {
             if (saved != null) {
                 try { return Destination.valueOf(saved); }
@@ -37,9 +45,9 @@ public final class CardSwipe {
 
     public static Binding binding(boolean remote, Direction direction) {
         if (direction == null) return null;
-        if (!remote) return direction == Direction.RIGHT ? Binding.CARD_RIGHT : null;
+        if (!remote) return direction == Direction.LEFT ? Binding.CARD_LEFT : null;
         return switch (direction) {
-            case RIGHT -> Binding.RIGHT;
+            case LEFT -> Binding.LEFT;
             case UP -> Binding.UP;
             case DOWN -> Binding.DOWN;
         };
@@ -59,7 +67,7 @@ public final class CardSwipe {
 
     public static Direction direction(float dx, float dy, float threshold) {
         if (!deliberate(dx, dy, threshold)) return null;
-        if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? Direction.RIGHT : null;
+        if (Math.abs(dx) > Math.abs(dy)) return dx < 0 ? Direction.LEFT : null;
         return dy > 0 ? Direction.DOWN : Direction.UP;
     }
 }

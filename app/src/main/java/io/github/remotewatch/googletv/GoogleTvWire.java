@@ -166,9 +166,13 @@ final class GoogleTvWire {
         if (AppShortcut.packageId(target)) {
             request.text(2, "com.android.vending").number(3, 1);
         } else if ("https://app.primevideo.com".equals(target)) {
-            // Restrict this known HTTPS link to Prime Video rather than the TV browser.
+            // Restrict known HTTPS links to their app instead of the TV browser.
             request.text(2, "com.amazon.amazonvideo.livingroom");
+        } else if ("https://www.disneyplus.com".equals(target)) {
+            request.text(2, "com.disney.disneyplus");
         }
+        // relay:// links intentionally have NO resolver package or store fallback.
+        // Some Remote Service versions cannot see sideloaded packages by ID.
         return new Builder().nested(90, request).build();
     }
     static byte[] press(RemoteKey key) {

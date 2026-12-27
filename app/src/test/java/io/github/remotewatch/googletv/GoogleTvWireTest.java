@@ -55,6 +55,16 @@ public class GoogleTvWireTest {
                 java.nio.charset.StandardCharsets.UTF_8));
         assertNull(GoogleTvWire.field(prime, 3));
     }
+    @Test public void relayLinksDoNotUsePlayResolverOrFallback() throws Exception {
+        for (String link : new String[]{"relay://open", "relay://launch?id=org.xbmc.kodi"}) {
+            List<GoogleTvWire.Field> nested = GoogleTvWire.parse(GoogleTvWire.nested(
+                    GoogleTvWire.parse(GoogleTvWire.launchApp(link)), 90));
+            assertEquals(link, new String(GoogleTvWire.nested(nested, 1),
+                    java.nio.charset.StandardCharsets.UTF_8));
+            assertNull(GoogleTvWire.field(nested, 2));
+            assertNull(GoogleTvWire.field(nested, 3));
+        }
+    }
     @Test public void framingSupportsMultipleAndLargeMessages() throws Exception {
         byte[] first = GoogleTvWire.press(RemoteKey.UP), second = new byte[300];
         Arrays.fill(second, (byte) 42);

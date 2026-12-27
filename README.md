@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.4.2** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.5** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
@@ -10,9 +10,9 @@ directions, Back, Home, Cards and play/pause, plus OK in the centre.
 Tap the Cards (▦) sector to reach Media, Apps, My devices and Settings.
 The TV options key remains in Media. Return by tapping a page's heading.
 The device name opens My devices; the status strip opens Last status.
-Optional interior swipes on the remote: left-to-right for Media, up for
-Settings and down for My TVs. Right-to-left is never captured by REmote.
-On secondary pages, a rightward swipe returns to Remote by default; vertical
+Optional interior swipes on the remote: right-to-left for Media, up for
+Settings and down for My TVs. Left-to-right is never captured by REmote.
+On secondary pages, a leftward swipe returns to Remote by default; vertical
 swipes scroll lists. Settings > Gestures lets you turn all gestures off or
 assign each supported swipe to any card (or Disabled). The tap selector
 remains available regardless of gesture settings.
@@ -30,12 +30,19 @@ Remote v2 app links: package names are mapped to HTTPS Play launch links with
 an explicit Play Store resolver, replacing the older market launch links.
 If an app is missing the TV may open its store listing. Support depends on
 the TV's installed resolver and firmware. Netflix, YouTube and Prime Video
-deep-link presets bypass package lookup. If a link is rejected, DBG records the
+deep-link presets bypass package lookup. More known direct links are available
+for Plex, Disney+, Twitch, Spotify and Emby (support varies by app/firmware).
+On Google TV only, enable **IDs via Relay** per TV to route existing package
+pins through Relay 0.1.25+ using `relay://launch?id=<package>`; Relay itself opens
+with `relay://open`. Enable Remote app launches and authorize apps locally on
+the TV first. Direct links are unchanged; no TV-side listener or catalog
+transfer is involved. Fire TV continues to launch by package ID.
+If a link is rejected, DBG records the
 TV's error code when available. Remote v2 has no
 installed-app catalogue. Both can pin a manually entered ID; Relay, Kodi and
 Stremio are optional presets, not assumed installed. Press a pinned app to
 launch; long-press or Manage pinned apps to unpin. No catalog polling, icon
-downloads, ADB, TV-side companion or cloud. A successful socket write is not
+downloads, ADB or cloud; the optional Relay integration uses only its local link handler. A successful socket write is not
 proof that an app opened.
 
 A selected TV is remembered, but selecting it does not open a connection.

@@ -30,7 +30,7 @@ public final class CardHost extends FrameLayout {
         startX = event.getX();
         startY = event.getY();
         direction = null;
-        eligible = (allowed.test(CardSwipe.Direction.RIGHT) ||
+        eligible = (allowed.test(CardSwipe.Direction.LEFT) ||
                 allowed.test(CardSwipe.Direction.UP) || allowed.test(CardSwipe.Direction.DOWN)) &&
                 CardSwipe.interior(startX, startY, getWidth(), getHeight(), edge,
                         getResources().getConfiguration().isScreenRound());
@@ -47,7 +47,7 @@ public final class CardHost extends FrameLayout {
         float dx = event.getX() - startX, dy = event.getY() - startY;
         if (!CardSwipe.deliberate(dx, dy, threshold)) return false;
         CardSwipe.Direction candidate = CardSwipe.direction(dx, dy, threshold);
-        // Reject unbound, disabled and leftward gestures for their entire sequence.
+        // Reject unbound, disabled and rightward gestures for their entire sequence.
         if (candidate == null || !allowed.test(candidate)) {
             cancel();
             return false;

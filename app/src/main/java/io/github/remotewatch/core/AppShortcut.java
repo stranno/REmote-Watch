@@ -36,6 +36,14 @@ public record AppShortcut(String label, String target) {
             default -> true;
         };
     }
+    /** Optional per-TV route for existing package pins; direct links never change. */
+    public static String launchTarget(String target, boolean viaRelay) {
+        if (!validTarget(target, true)) throw new IllegalArgumentException("Invalid app link.");
+        if (!viaRelay || !packageId(target)) return target;
+        if ("relay.app".equals(target)) return "relay://open";
+        return "relay://launch?id=" + target;
+    }
+
     public static String googleLink(String target) {
         if (!validTarget(target, true)) throw new IllegalArgumentException("Invalid app link.");
         return packageId(target) ? "https://play.google.com/apps/launch?id=" + target : target;

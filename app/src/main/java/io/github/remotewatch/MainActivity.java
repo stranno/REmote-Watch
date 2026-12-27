@@ -147,8 +147,8 @@ public final class MainActivity extends Activity {
         if (page == Page.CARDS) content.setPadding(dp(24), dp(12), dp(24), dp(10));
         else content.setPadding(dp(18), dp(20), dp(18), dp(24));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        // On list pages, only the separately configurable rightward swipe is
-        // recognized. Vertical scrolling and native leftward Back stay untouched.
+        // On list pages, only the separately configurable leftward swipe is
+        // recognized. Vertical scrolling and native rightward Back stay untouched.
         if (page == Page.SETUP) setContentView(scroll);
         else {
             CardHost host = cardHost(false);
@@ -301,7 +301,8 @@ public final class MainActivity extends Activity {
 
     private CardSwipe.Destination gestureTarget(CardSwipe.Binding binding, boolean effective) {
         if (binding == null) return CardSwipe.Destination.DISABLED;
-        String saved = getPreferences(MODE_PRIVATE).getString(binding.preferenceKey(), null);
+        String saved = getPreferences(MODE_PRIVATE).getString(binding.preferenceKey(),
+                getPreferences(MODE_PRIVATE).getString(binding.previousPreferenceKey(), null));
         return effective ? binding.effectiveTarget(gesturesEnabled(), saved) : binding.target(saved);
     }
 
@@ -423,12 +424,12 @@ public final class MainActivity extends Activity {
             showGestureSettings();
         });
         content.addView(label("On the remote", 12, MUTED));
-        gestureButton(CardSwipe.Binding.RIGHT);
+        gestureButton(CardSwipe.Binding.LEFT);
         gestureButton(CardSwipe.Binding.UP);
         gestureButton(CardSwipe.Binding.DOWN);
         content.addView(label("On other cards", 12, MUTED));
-        gestureButton(CardSwipe.Binding.CARD_RIGHT);
-        content.addView(label("← is reserved for Wear OS. Lists keep vertical scrolling.", 11, MUTED));
+        gestureButton(CardSwipe.Binding.CARD_LEFT);
+        content.addView(label("→ is reserved for Wear OS. Lists keep vertical scrolling.", 11, MUTED));
         fullButton("Back to settings", this::showSettings);
     }
 
@@ -468,6 +469,9 @@ public final class MainActivity extends Activity {
         }
         if (device.kind() == DeviceStore.Kind.FIRE_TV)
             fullButton("Browse installed apps", this::browseApps);
+        else
+            fullButton(relayIdLaunch(device) ? "IDs via Relay · On" : "IDs via Relay · Off",
+                    this::toggleRelayIdLaunch);
         fullButton(device.kind() == DeviceStore.Kind.GOOGLE_TV ? "+ Pin ID / link" : "+ Pin app by ID", this::addShortcut);
         if (!saved.isEmpty()) fullButton("Manage pinned apps", this::manageShortcuts);
     }
@@ -494,27 +498,58 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private boolean relayIdLaunch(DeviceStore.Device selected) {
+        return selected != null && selected.kind() == DeviceStore.Kind.GOOGLE_TV &&
+                getPreferences(MODE_PRIVATE).getBoolean("relay_launch." + selected.id(), false);
+    }
+
+    private void toggleRelayIdLaunch() {
+        DeviceStore.Device selected = device;
+        if (busy || selected == null || selected.kind() != DeviceStore.Kind.GOOGLE_TV) return;
+        if (relayIdLaunch(selected)) {
+            getPreferences(MODE_PRIVATE).edit().remove("relay_launch." + selected.id()).apply();
+            showAppsCard();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Launch IDs via Relay?")
+                .setMessage("Requires Relay 0.1.25 or newer on this TV. In Relay, enable Remote app launches and authorize the apps you want to open. Existing package pins will use Relay; direct links are unchanged.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Enable", (dialog, which) -> {
+                    if (busy || device != selected) return;
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("relay_launch." + selected.id(), true).apply();
+                    showAppsCard();
+                }).show();
+    }
+
     private void addShortcut() {
-        if (device == null) return;
-        boolean google = device.kind() == DeviceStore.Kind.GOOGLE_TV;
+        DeviceStore.Device selected = device;
+        if (selected == null) return;
+        boolean google = selected.kind() == DeviceStore.Kind.GOOGLE_TV;
         List<AppShortcut> presets = new ArrayList<>();
-        presets.add(new AppShortcut("Relay", "relay.app"));
-        presets.add(new AppShortcut("Kodi", "org.xbmc.kodi"));
-        presets.add(new AppShortcut("Stremio", "com.stremio.one"));
         if (google) {
-            // Explicit app-supported schemes are independent of Play Store package launching.
+            // Direct links first: these do not depend on the Play Store ID resolver.
+            presets.add(new AppShortcut("Relay · link", "relay://open"));
             presets.add(new AppShortcut("Netflix · link", "netflix://"));
             presets.add(new AppShortcut("YouTube · link", "vnd.youtube://"));
             presets.add(new AppShortcut("Prime Video · link", "https://app.primevideo.com"));
+            // Known links from the Home Assistant Android TV Remote integration / guide.
+            presets.add(new AppShortcut("Plex · link", "plex://"));
+            presets.add(new AppShortcut("Disney+ · link", "https://www.disneyplus.com"));
+            presets.add(new AppShortcut("Twitch · link", "twitch://home"));
+            presets.add(new AppShortcut("Spotify · link", "spotify://"));
+            presets.add(new AppShortcut("Emby · link", "embyatv://tv.emby.embyatv/startapp"));
         }
+        presets.add(new AppShortcut(google ? "Relay · ID" : "Relay", "relay.app"));
+        presets.add(new AppShortcut(google ? "Kodi · ID" : "Kodi", "org.xbmc.kodi"));
+        presets.add(new AppShortcut(google ? "Stremio · ID" : "Stremio", "com.stremio.one"));
         String[] labels = new String[presets.size() + 1];
-        for (int i = 0; i < presets.size(); i++) labels[i] = presets.get(i).label();
-        labels[presets.size()] = google ? "Enter ID or link…" : "Enter package ID…";
+        labels[0] = google ? "Enter ID or link…" : "Enter package ID…";
+        for (int i = 0; i < presets.size(); i++) labels[i + 1] = presets.get(i).label();
         new AlertDialog.Builder(this).setTitle("Pin an app")
                 .setItems(labels, (dialog, i) -> {
-                    if (device == null || busy) return;
-                    if (i == presets.size()) enterShortcut();
-                    else pinShortcut(presets.get(i));
+                    if (device != selected || busy) return;
+                    if (i == 0) enterShortcut();
+                    else pinShortcut(presets.get(i - 1));
                 }).setNegativeButton("Cancel", null).show();
     }
 
@@ -582,8 +617,10 @@ public final class MainActivity extends Activity {
     private void launchShortcut(AppShortcut app) {
         if (busy || !activityStarted || !interactive || backend == null) return;
         RemoteBackend target = backend;
+        String launchTarget = AppShortcut.launchTarget(app.target(),
+                target instanceof GoogleTvBackend && relayIdLaunch(device));
         run("Launching " + app.label() + "…", () -> {
-            target.launchApp(app.target());
+            target.launchApp(launchTarget);
             Diagnostics.event("APP_LAUNCH", "SENT", -1);
             return true;
         }, ignored -> setStatus(target instanceof GoogleTvBackend
@@ -666,10 +703,14 @@ public final class MainActivity extends Activity {
     private void applyRegistry(DeviceStore.State state, boolean check) {
         for (DeviceStore.Device previous : registry.devices()) {
             if (state.devices().stream().noneMatch(d -> d.id().equals(previous.id()))) {
-                getPreferences(MODE_PRIVATE).edit().remove("volume." + previous.id()).apply();
+                boolean relayLaunch = relayIdLaunch(previous);
+                getPreferences(MODE_PRIVATE).edit().remove("volume." + previous.id())
+                        .remove("relay_launch." + previous.id()).apply();
                 capabilityAttempted.remove(previous.id());
                 DeviceStore.Device replacement = state.at(previous.kind(), previous.ip());
                 if (replacement != null) {
+                    if (relayLaunch) getPreferences(MODE_PRIVATE).edit()
+                            .putBoolean("relay_launch." + replacement.id(), true).apply();
                     for (AppShortcut app : shortcuts.load(previous.id())) shortcuts.pin(replacement.id(), app);
                 }
                 shortcuts.forget(previous.id());

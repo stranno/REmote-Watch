@@ -34,12 +34,12 @@ public final class RemoteUiLogicTest {
         assertEquals(0, queue.take());
     }
     @Test public void gesturesOnlyRecognizeThreeInteriorDirections() {
-        assertEquals(CardSwipe.Direction.RIGHT, CardSwipe.direction(50, 0, 36));
+        assertEquals(CardSwipe.Direction.LEFT, CardSwipe.direction(-50, 0, 36));
         assertEquals(CardSwipe.Direction.UP, CardSwipe.direction(0, -50, 36));
         assertEquals(CardSwipe.Direction.DOWN, CardSwipe.direction(0, 50, 36));
-        assertNull(CardSwipe.direction(-50, 0, 36));
-        assertNull(CardSwipe.direction(-400, 5, 36));
-        assertNull(CardSwipe.direction(35, 0, 36));
+        assertNull(CardSwipe.direction(50, 0, 36));
+        assertNull(CardSwipe.direction(400, 5, 36));
+        assertNull(CardSwipe.direction(-35, 0, 36));
         assertNull(CardSwipe.direction(50, 50, 36));
         assertTrue(CardSwipe.deliberate(-50, 0, 36));
         assertTrue(CardSwipe.interior(100, 100, 200, 200, 24, true));
@@ -48,26 +48,37 @@ public final class RemoteUiLogicTest {
         assertTrue(CardSwipe.interior(25, 25, 200, 200, 24, false));
     }
     @Test public void gesturesKeepDefaultsAndPermitIndependentRemapping() {
-        assertEquals(CardSwipe.Binding.RIGHT, CardSwipe.binding(true, CardSwipe.Direction.RIGHT));
+        assertEquals(CardSwipe.Binding.LEFT, CardSwipe.binding(true, CardSwipe.Direction.LEFT));
         assertEquals(CardSwipe.Binding.UP, CardSwipe.binding(true, CardSwipe.Direction.UP));
         assertEquals(CardSwipe.Binding.DOWN, CardSwipe.binding(true, CardSwipe.Direction.DOWN));
-        assertEquals(CardSwipe.Binding.CARD_RIGHT, CardSwipe.binding(false, CardSwipe.Direction.RIGHT));
+        assertEquals(CardSwipe.Binding.CARD_LEFT, CardSwipe.binding(false, CardSwipe.Direction.LEFT));
         assertNull(CardSwipe.binding(false, CardSwipe.Direction.UP));
         assertNull(CardSwipe.binding(false, CardSwipe.Direction.DOWN));
         assertNull(CardSwipe.binding(true, null));
-        assertEquals(CardSwipe.Destination.MEDIA, CardSwipe.Binding.RIGHT.target(null));
+        assertEquals(CardSwipe.Destination.MEDIA, CardSwipe.Binding.LEFT.target(null));
         assertEquals(CardSwipe.Destination.SETTINGS, CardSwipe.Binding.UP.target(null));
         assertEquals(CardSwipe.Destination.DEVICES, CardSwipe.Binding.DOWN.target(null));
-        assertEquals(CardSwipe.Destination.REMOTE, CardSwipe.Binding.CARD_RIGHT.target(null));
-        assertEquals(CardSwipe.Destination.MEDIA, CardSwipe.Binding.RIGHT.target("unknown"));
+        assertEquals(CardSwipe.Destination.REMOTE, CardSwipe.Binding.CARD_LEFT.target(null));
+        assertEquals(CardSwipe.Destination.MEDIA, CardSwipe.Binding.LEFT.target("unknown"));
         for (CardSwipe.Binding binding : CardSwipe.Binding.values()) {
             for (CardSwipe.Destination destination : CardSwipe.Destination.values()) {
                 assertEquals(destination, binding.effectiveTarget(true, destination.name()));
                 assertEquals(CardSwipe.Destination.DISABLED, binding.effectiveTarget(false, destination.name()));
             }
         }
+        assertEquals("gesture.RIGHT", CardSwipe.Binding.LEFT.previousPreferenceKey());
+        assertEquals("gesture.CARD_RIGHT", CardSwipe.Binding.CARD_LEFT.previousPreferenceKey());
         assertEquals(4, java.util.Arrays.stream(CardSwipe.Binding.values())
                 .map(CardSwipe.Binding::preferenceKey).distinct().count());
+    }
+    @Test public void relayRoutingIsExplicitAndPreservesDirectLinks() {
+        assertEquals("org.xbmc.kodi", AppShortcut.launchTarget("org.xbmc.kodi", false));
+        assertEquals("relay://launch?id=org.xbmc.kodi", AppShortcut.launchTarget("org.xbmc.kodi", true));
+        assertEquals("relay://open", AppShortcut.launchTarget("relay.app", true));
+        assertEquals("relay.app", AppShortcut.launchTarget("relay.app", false));
+        assertEquals("netflix://", AppShortcut.launchTarget("netflix://", true));
+        assertEquals("relay://launch?id=org.xbmc.kodi", AppShortcut.googleLink(
+                AppShortcut.launchTarget("org.xbmc.kodi", true)));
     }
     @Test public void validateAndMapExplicitAppTargets() {
         assertTrue(AppShortcut.packageId("relay.app"));

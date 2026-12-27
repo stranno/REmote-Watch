@@ -253,3 +253,17 @@ Amazon Fire TV Stick (including older Fire OS), TCL Google TV, and Relay.
 - Hardware acceptance: test a swipe in each direction and from the edge,
   remap an enabled swipe to Apps, disable one, disable all, restart and verify
   settings persist; verify vertical list scrolling and rotary volume.
+
+
+## v0.1.5 — Corrected gestures and optional Relay launch bridge
+- Hardware clarified that left-to-right is the native Back swipe. Reserve
+  that direction; restore right-to-left, keep both vertical bindings on Remote,
+  and preserve previous horizontal assignments under the corrected direction.
+- Direct Netflix and YouTube links succeeded on TCL, while both Play-based
+  package routes failed even without Projectivy. Add additional known publisher
+  links and a versioned Relay link protocol, without claims of universal support.
+- Optional per-Google-TV IDs via Relay routes existing package pins to the
+  allowlisted activity on Relay 0.1.25+; direct links stay direct. No package
+  resolver for custom relay:// links and no automatic retry/fallback.
+- Relay local settings control authorization; no remote enumeration or
+  persistent listener. Keep Fire TV launch, pairing, keys, signing and CI.
