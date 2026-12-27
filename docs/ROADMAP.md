@@ -1,0 +1,81 @@
+# REmote Watch roadmap
+
+## Goal
+An independent, local-only Wear OS remote. Phone companion not required.
+One interface, several protocol adapters. Initial hardware: Galaxy Watch7,
+Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
+
+## v0.1.0 — Fire TV protocol proof of concept (this patch)
+- Native Java Android Activity tailored to a round watch and no runtime libraries.
+- Private IPv4 input; direct Wi-Fi network selection. TV must be awake.
+- Inspect certificate, explicit trust-on-first-use, then require its exact SHA-256
+  leaf fingerprint for every request. No general-purpose TLS bypass; no redirects.
+- Request PIN, verify PIN, check token, store pairing using Android Keystore AES-GCM.
+- D-pad, OK, Back, Home, Menu and play/pause. Volume controls only when the TV
+  advertises support; status or basic controls if capability query fails.
+- Bodyless atomic press commands: observed on Fire OS 6 and another stick,
+  but test OK and D-pad on the actual device. This avoids stranded keyDown.
+- One active request only; no background polling, no wakelock, no cloud,
+  no broad network scanner, no HTTP, no television-side installation.
+- Build and unit-test workflow with optional Telegram result notification.
+
+## v0.1.1 — Fire TV reliability and convenience
+- SSDP/DIAL discovery, read descriptor only from the responding local host;
+  deduplicate by USN, retain manual fallback and a stored device list.
+- Validate address changes with the retained certificate; don't trust unauthenticated discovery
+  to replace the enrolled identity. Handle certificate rotation with explicit re-pairing.
+- DIAL wake on explicit user action; deeper standby Wake-on-LAN if the device
+  announces a MAC and the user enrolls it. No persistent keepalive.
+- Tune latency and Wi-Fi acquisition; measure cold launch and RTT on actual watch;
+  safe repeated atomic press rather than hold/release if hardware supports it.
+
+## v0.2 — Google TV / Android TV
+- Remote v2 discovery (mDNS _androidtvremote2._tcp), PIN pairing on 6467, command
+  channel over TLS on 6466, protobuf framing, device identity / client certificate.
+- Validate against Xiaomi Google TV, including power/volume and app-specific
+  capability differences.
+- No ADB, no developer options, no resident TV application.
+
+## v0.3 — Relay integration
+- Design optional first-party LAN control endpoint in Relay, authenticated by
+  user-approved short-code pairing and encrypted transport.
+- Player status, title, time/progress, toggle play/pause, skip +/-10 s, subtitles,
+  audio track and return to library. Never expose Telegram credentials.
+- No changes to Relay until the general remote is proven.
+
+## v0.4 — Wear UX
+- Multi-device picker, last-device launch, haptics, configurable button layout,
+  optional tile/complication, usability with rotary input, proper localization.
+- Measure battery drainage and cold/warm action latency; suspend network activity
+  when remote not active. Reconnection without background polling.
+
+## Acceptance test for v0.1.0
+1. Keep Fire TV awake. Find its IPv4 in its network settings/router.
+2. Connect Watch7 to the same Wi-Fi; if necessary temporarily disconnect Bluetooth
+   so the watch keeps a Wi-Fi connection. Local client isolation must be off.
+3. Build the APK via Actions and install on the watch (development adb for install
+   only; no ADB/permissions required on the Fire TV).
+4. Open REmote Watch, enter Fire TV IP, inspect/approve certificate, then enter
+   the four digits shown on that television.
+5. Check every D-pad press, OK, Back, Home, Menu and play/pause. Volume appears
+   only if reported supported.
+6. Close and reopen: no repeat PIN should be needed.
+7. Disconnect watch Wi-Fi: command should report failure without silently switching
+   to LTE or leaving a key held. Reconnect and use Check connection.
+8. Test timeout with TV asleep, and report actual Watch7 / Fire OS versions.
+9. If the certificate changes, the app must fail closed until explicit re-pairing.
+
+## Protocol notes and security limitations
+- Firehose Remote (MIT): https://github.com/AustrianCanvasSociety/firehose-remote
+- Its protocol research: https://github.com/AustrianCanvasSociety/firehose-remote/blob/main/docs/protocol.md
+- FireTVRest: https://github.com/SLC-Josh/FireTVRest
+- Google Remote v2 research starting point: https://github.com/tronikos/androidtvremote2
+- The Fire TV REST protocol is private and not guaranteed across models or updates.
+- The initial certificate approval is TOFU, not verified by a trusted CA; an
+  attacker already controlling the LAN at first pairing could impersonate the TV.
+  Pair only on a trusted network. No PIN/token is sent during certificate inspection.
+- No general public certificate trust is installed; changing certificate requires
+  user approval, fresh PIN pairing, and token verification.
+- Single stored pairing in 0.1.0; pairing another replaces it only after success.
+- Initial version needs hardware validation. No APK size, latency, or compatibility
+  promises yet. The pinned certificate may need renewal if the target rotates it.

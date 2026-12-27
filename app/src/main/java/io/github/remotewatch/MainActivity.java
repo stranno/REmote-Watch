@@ -1,0 +1,336 @@
+package io.github.remotewatch;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import io.github.remotewatch.core.Protocol;
+import io.github.remotewatch.core.RemoteBackend;
+import io.github.remotewatch.core.RemoteKey;
+import io.github.remotewatch.firetv.DeviceStore;
+import io.github.remotewatch.firetv.FireTvBackend;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import javax.net.ssl.SSLHandshakeException;
+
+public final class MainActivity extends Activity {
+    private static final int BG = Color.rgb(16, 18, 22);
+    private static final int PANEL = Color.rgb(37, 45, 54);
+    private static final int ACCENT = Color.rgb(120, 216, 197);
+    private static final int MUTED = Color.rgb(167, 181, 190);
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ArrayList<Button> buttons = new ArrayList<>();
+    private boolean busy;
+    private LinearLayout content;
+    private TextView status;
+    private DeviceStore store;
+    private RemoteBackend backend;
+    private FireTvBackend.Device device;
+    private Set<RemoteKey> keys = FireTvBackend.basicKeys();
+
+    @Override public void onCreate(Bundle bundle) {
+        super.onCreate(bundle);
+        store = new DeviceStore(getApplicationContext());
+        showSetup();
+        run("Loading pairing…", store::load, saved -> {
+            if (saved != null) {
+                activate(saved);
+                checkConnection();
+            } else {
+                setStatus("Pair an awake Fire TV.");
+            }
+        });
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void screen(String title) {
+        buttons.clear();
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setBackgroundColor(BG);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(18), dp(20), dp(18), dp(24));
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        setContentView(scroll);
+        TextView heading = label(title, 14, ACCENT);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        content.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private TextView label(String text, int sp, int color) {
+        TextView item = new TextView(this);
+        item.setText(text);
+        item.setTextSize(sp);
+        item.setTextColor(color);
+        item.setGravity(Gravity.CENTER);
+        item.setPadding(dp(2), dp(2), dp(2), dp(2));
+        return item;
+    }
+
+    private void addStatus(String text) {
+        status = label(text, 11, MUTED);
+        status.setMinHeight(dp(34));
+        content.addView(status, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void setStatus(String text) {
+        if (status != null) status.setText(text);
+    }
+
+    private RippleDrawable surface(int fill, int radius) {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(fill);
+        background.setCornerRadius(dp(radius));
+        return new RippleDrawable(ColorStateList.valueOf(0x4478D8C5), background, null);
+    }
+
+    private Button button(String text, String description, boolean primary, Runnable click) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(15);
+        b.setTextColor(primary ? BG : Color.WHITE);
+        b.setContentDescription(description);
+        b.setPadding(0, 0, 0, 0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setBackground(surface(primary ? ACCENT : PANEL, 18));
+        b.setOnClickListener(v -> click.run());
+        b.setEnabled(!busy);
+        buttons.add(b);
+        return b;
+    }
+
+    private void fullButton(String text, Runnable click) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(46));
+        lp.setMargins(dp(7), dp(4), dp(7), dp(4));
+        content.addView(button(text, text, false, click), lp);
+    }
+
+    private LinearLayout row() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        content.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        return row;
+    }
+
+    private void key(LinearLayout row, String text, String description, RemoteKey action, boolean primary) {
+        Button b = button(text, description, primary, () -> send(action));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(46), dp(46));
+        lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        row.addView(b, lp);
+    }
+
+    private void showSetup() {
+        screen("REmote Watch");
+        addStatus("Pair an awake Fire TV.");
+        TextView info = label("Connect the watch to your TV's Wi-Fi network.", 13, Color.WHITE);
+        content.addView(info);
+        fullButton("Pair Fire TV", this::askIp);
+        if (device != null) fullButton("Return to remote", this::showRemote);
+    }
+
+    private void showRemote() {
+        if (device == null || backend == null) { showSetup(); return; }
+        screen("Fire TV");
+        addStatus(backend.name());
+        key(row(), "▲", "Up", RemoteKey.UP, false);
+        LinearLayout middle = row();
+        key(middle, "◀", "Left", RemoteKey.LEFT, false);
+        key(middle, "OK", "Select", RemoteKey.OK, true);
+        key(middle, "▶", "Right", RemoteKey.RIGHT, false);
+        key(row(), "▼", "Down", RemoteKey.DOWN, false);
+        LinearLayout bottom = row();
+        key(bottom, "↶", "Back", RemoteKey.BACK, false);
+        key(bottom, "⌂", "Home", RemoteKey.HOME, false);
+        key(bottom, "☰", "Options", RemoteKey.MENU, false);
+        key(row(), "⏯", "Play or pause", RemoteKey.PLAY_PAUSE, false);
+        if (keys.contains(RemoteKey.VOLUME_UP)) {
+            LinearLayout volume = row();
+            key(volume, "−", "Volume down", RemoteKey.VOLUME_DOWN, false);
+            key(volume, "♪", "Mute", RemoteKey.MUTE, false);
+            key(volume, "+", "Volume up", RemoteKey.VOLUME_UP, false);
+        }
+        fullButton("Check connection", this::checkConnection);
+        fullButton("Pair another / reset", this::askIp);
+        fullButton("Forget device", () -> new AlertDialog.Builder(this)
+                .setTitle("Forget Fire TV?")
+                .setMessage("Remove the saved pairing from this watch. Pair again to reconnect.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Forget", (dialog, which) -> {
+                    store.clear();
+                    device = null;
+                    backend = null;
+                    keys = FireTvBackend.basicKeys();
+                    showSetup();
+                }).show());
+    }
+
+    private void askIp() {
+        if (busy) return;
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        // TYPE_NUMBER_FLAG_DECIMAL normally permits just one '.', so keep text IME.
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setHint("192.168.1.100");
+        if (device != null) input.setText(device.ip());
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Fire TV IP")
+                .setView(input).setNegativeButton("Cancel", null)
+                .setPositiveButton("Next", null).create();
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            String ip = input.getText().toString().trim();
+            if (!Protocol.privateIpv4(ip)) { input.setError("Private IPv4 required"); return; }
+            dialog.dismiss();
+            run("Inspecting TV certificate…", () -> FireTvBackend.inspect(getApplicationContext(), ip),
+                    fingerprint -> confirmCertificate(ip, fingerprint));
+        }));
+        dialog.show();
+    }
+
+    private void confirmCertificate(String ip, String fingerprint) {
+        String formatted = fingerprint.replaceAll("(.{16})(?!$)", "$1\n");
+        new AlertDialog.Builder(this).setTitle("Trust this Fire TV?")
+                .setMessage(ip + "\nSHA-256:\n" + formatted
+                        + "\n\nOnly continue if this is your TV on a trusted network. "
+                        + "The first connection cannot authenticate its self-signed certificate. "
+                        + "The watch will require this exact certificate after pairing.")
+                .setNegativeButton("Cancel", (d, w) -> setStatus("Pairing cancelled."))
+                .setPositiveButton("Request PIN", (d, w) -> run("Requesting TV PIN…", () -> {
+                    FireTvBackend.requestPin(getApplicationContext(), ip, fingerprint);
+                    return true;
+                }, ignored -> askPin(ip, fingerprint))).show();
+    }
+
+    private void askPin(String ip, String fingerprint) {
+        setStatus("Read PIN from your TV.");
+        EditText pin = new EditText(this);
+        pin.setSingleLine(true);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4)});
+        pin.setHint("0000");
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("TV PIN")
+                .setView(pin).setNegativeButton("Cancel", null)
+                .setPositiveButton("Pair", null).create();
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            String value = pin.getText().toString();
+            if (!value.matches("[0-9]{4}")) { pin.setError("Four digits required"); return; }
+            dialog.dismiss();
+            run("Verifying PIN…", () -> {
+                FireTvBackend.Device paired = FireTvBackend.verifyPin(getApplicationContext(), ip, fingerprint, value);
+                store.save(paired);
+                return paired;
+            }, paired -> {
+                activate(paired);
+                checkConnection();
+            });
+        }));
+        dialog.show();
+    }
+
+    private void activate(FireTvBackend.Device paired) {
+        device = paired;
+        backend = new FireTvBackend(getApplicationContext(), paired);
+        keys = FireTvBackend.basicKeys();
+        showRemote();
+    }
+
+    private static final class Check {
+        final Set<RemoteKey> keys;
+        final boolean capabilityRead;
+        Check(Set<RemoteKey> keys, boolean capabilityRead) {
+            this.keys = keys;
+            this.capabilityRead = capabilityRead;
+        }
+    }
+    private void checkConnection() {
+        RemoteBackend target = backend;
+        if (target == null) return;
+        run("Checking connection…", () -> {
+            target.ping();
+            try { return new Check(target.capabilities(), true); }
+            catch (Exception ignored) { return new Check(FireTvBackend.basicKeys(), false); }
+        }, result -> {
+            keys = result.keys;
+            showRemote();
+            setStatus(result.capabilityRead ? "Connected · " + device.ip() : "Connected · basic controls");
+        });
+    }
+
+    private void send(RemoteKey key) {
+        if (backend == null || !keys.contains(key)) return;
+        RemoteBackend target = backend;
+        run("Sending " + key.name() + "…", () -> {
+            long start = SystemClock.elapsedRealtime();
+            target.press(key);
+            return SystemClock.elapsedRealtime() - start;
+        }, elapsed -> setStatus("Sent · " + elapsed + " ms"));
+    }
+
+    private void setBusy(boolean value) {
+        busy = value;
+        for (Button button : buttons) button.setEnabled(!value);
+    }
+
+    private <T> void run(String message, Callable<T> operation, Consumer<T> success) {
+        if (busy) return;
+        setBusy(true);
+        setStatus(message);
+        worker.execute(() -> {
+            try {
+                T result = operation.call();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    setBusy(false);
+                    success.accept(result);
+                });
+            } catch (Exception e) {
+                // Deliberately do not log server responses, tokens, PINs or addresses.
+                String error = e instanceof SSLHandshakeException
+                        ? "TLS failed. Check certificate / IP."
+                        : e instanceof java.net.SocketTimeoutException
+                        ? "Timeout. Wake TV and check Wi-Fi."
+                        : e instanceof java.net.ConnectException
+                        ? "TV unreachable. Check IP / Wi-Fi."
+                        : e instanceof java.io.IOException && e.getMessage() != null
+                        && e.getMessage().length() < 100
+                        ? e.getMessage() : "Operation failed. Retry or pair again.";
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    setBusy(false);
+                    setStatus(error);
+                });
+            }
+        });
+    }
+
+    @Override protected void onDestroy() {
+        worker.shutdown(); // in-flight discrete request may finish; no key is held.
+        super.onDestroy();
+    }
+}
