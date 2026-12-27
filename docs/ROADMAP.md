@@ -267,3 +267,23 @@ Amazon Fire TV Stick (including older Fire OS), TCL Google TV, and Relay.
   resolver for custom relay:// links and no automatic retry/fallback.
 - Relay local settings control authorization; no remote enumeration or
   persistent listener. Keep Fire TV launch, pairing, keys, signing and CI.
+
+
+## v0.1.6 — Native Relay playback card
+- Relay 0.1.26 provides a separate private-LAN TLS playback endpoint during
+  explicit pairing or an active player. Visual fingerprint comparison and
+  six-digit PIN; encrypted per-TV watch credentials, token hash on Relay.
+- Cards → Relay playback; can also be mapped to any supported gesture.
+  Display speed-adjusted remaining, now/estimated finish, progress,
+  play/pause and available Matroska simple chapter markers; only seek to
+  actual markers in the same session, no arbitrary command.
+- Poll every 12 seconds only when the activity is resumed, screen
+  interactive and this card visible; interpolate between replies, stop
+  on failure. Native Ongoing estimate from last snapshot, no background
+  polling. Stale/unknown values labelled, actual finish not guaranteed.
+- No video name, account data, extra range requests or new permissions.
+  No MP4, nested/ordered or unread-only chapter metadata yet.
+- Hardware acceptance: pair visually on TCL then Fire TV, compare Relay
+  overlay with watch playback, pause/resume, test MKV chapter seek, screen
+  off/on, switch TV, revoke pairing, confirm TLS failure if identity changes.
+  Preserve existing launch links, keys, Wi-Fi policy and signing.

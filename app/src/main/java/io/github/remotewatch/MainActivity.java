@@ -29,6 +29,10 @@ import android.widget.FrameLayout;
 import android.text.TextUtils;
 import io.github.remotewatch.core.AppShortcut;
 import io.github.remotewatch.core.CardSwipe;
+import io.github.remotewatch.core.RelayPlaybackClient;
+import relay.remote.PlaybackWire;
+import android.os.SystemClock;
+import android.widget.ProgressBar;
 import io.github.remotewatch.core.RotarySteps;
 import io.github.remotewatch.firetv.ShortcutStore;
 import io.github.remotewatch.ui.RemoteDial;
@@ -72,7 +76,7 @@ public final class MainActivity extends Activity {
     private TextView status;
     private String statusMessage = "Ready";
     private RemoteDial dial;
-    private enum Page { SETUP, REMOTE, CARDS, MEDIA, APPS, DEVICES, SETTINGS, GESTURES }
+    private enum Page { SETUP, REMOTE, CARDS, MEDIA, APPS, DEVICES, SETTINGS, GESTURES, RELAY }
     private Page page = Page.SETUP;
     private ShortcutStore shortcuts;
     private final RotarySteps rotary = new RotarySteps();
@@ -82,6 +86,24 @@ public final class MainActivity extends Activity {
     private DeviceStore store;
     private WifiSession wifi;
     private final Handler idleHandler = new Handler(Looper.getMainLooper());
+    private RelayPlaybackClient relayClient;
+    private PlaybackWire.Snapshot relaySnapshot;
+    private long relayReceivedAt;
+    private volatile long relayGeneration;
+    private boolean relayInFlight, relayResumed;
+    private TextView relayLeft, relayEnd, relayPosition;
+    private ProgressBar relayProgress;
+    private Button relayToggle, relayChapters, relayRefresh;
+    private String relayNotice = "";
+    private static final long RELAY_POLL_MS = 12_000;
+    private final Runnable relayPoll = () -> relayRequest("STATE", null, -1);
+    private final Runnable relayTick = new Runnable() {
+        @Override public void run() {
+            if (!relayCardActive() || relaySnapshot == null) return;
+            renderRelayCard();
+            if (relayAge() <= PlaybackWire.MAX_ESTIMATE_MS) idleHandler.postDelayed(this, 1000);
+        }
+    };
     private static final long WIFI_IDLE_MS = 15_000L;
     private static final long DEBUG_WIFI_MS = 10 * 60_000L;
     private boolean debugWifi;
@@ -123,6 +145,7 @@ public final class MainActivity extends Activity {
         store = new DeviceStore(getApplicationContext());
         shortcuts = new ShortcutStore(getApplicationContext());
         wifi = new WifiSession(getApplicationContext());
+        relayClient = new RelayPlaybackClient(getApplicationContext(), wifi);
         showSetup();
         run("Loading pairing…", store::load, saved -> {
             applyRegistry(saved, false);
@@ -134,6 +157,7 @@ public final class MainActivity extends Activity {
     }
 
     private void screen(String title) {
+        if (page != Page.RELAY) stopRelayCard();
         buttons.clear();
         dial = null;
         status = null;
@@ -258,6 +282,7 @@ public final class MainActivity extends Activity {
 
     private void showRemote() {
         if (device == null || backend == null) { showSetup(); return; }
+        stopRelayCard();
         page = Page.REMOTE;
         buttons.clear();
         content = null;
@@ -325,6 +350,7 @@ public final class MainActivity extends Activity {
             case DEVICES -> { if (page != Page.DEVICES) showDevicesCard(); }
             case SETTINGS -> { if (page != Page.SETTINGS) showSettings(); }
             case CARDS -> { if (page != Page.CARDS) showCards(); }
+            case RELAY -> { if (page != Page.RELAY) showRelayCard(); }
             case DISABLED -> {}
         }
     }
@@ -346,6 +372,8 @@ public final class MainActivity extends Activity {
         LinearLayout second = row();
         cardButton(second, "My TVs", this::showDevicesCard);
         cardButton(second, "Settings", this::showSettings);
+        LinearLayout third = row();
+        cardButton(third, "Relay playback", this::showRelayCard);
     }
 
     private void cardButton(LinearLayout row, String title, Runnable click) {
@@ -354,6 +382,253 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(52), 1f);
         lp.setMargins(dp(2), dp(3), dp(2), dp(3));
         row.addView(item, lp);
+    }
+
+    private boolean relayCardActive() {
+        return page == Page.RELAY && device != null && activityStarted && interactive && relayResumed;
+    }
+
+    private void stopRelayCard() {
+        relayGeneration++;
+        idleHandler.removeCallbacks(relayPoll);
+        idleHandler.removeCallbacks(relayTick);
+        relaySnapshot = null;
+        relayInFlight = false;
+        relayNotice = "";
+    }
+
+    private void showRelayCard() {
+        if (busy || device == null) return;
+        stopRelayCard();
+        rotary.clear();
+        page = Page.RELAY;
+        screen("‹ Relay");
+        boolean paired = relayClient.paired(device.id());
+        content.addView(label("Time remaining", 11, MUTED));
+        relayLeft = label("—", 29, ACCENT);
+        relayLeft.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        content.addView(relayLeft, new LinearLayout.LayoutParams(-1, -2));
+        relayEnd = label("End —", 13, Color.WHITE);
+        content.addView(relayEnd, new LinearLayout.LayoutParams(-1, -2));
+        relayProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        relayProgress.setMax(1000);
+        relayProgress.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(-1, dp(7));
+        bar.setMargins(dp(10), dp(6), dp(10), dp(2));
+        content.addView(relayProgress, bar);
+        relayPosition = label("— / —", 11, MUTED);
+        content.addView(relayPosition, new LinearLayout.LayoutParams(-1, -2));
+        addStatus("");
+        LinearLayout controls = row();
+        relayToggle = button("Play", "Play or pause Relay", true, this::toggleRelayPlayback);
+        controls.addView(relayToggle, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        relayRefresh = button("↻", "Refresh Relay playback", false, () -> relayRequest("STATE", null, -1));
+        LinearLayout.LayoutParams refresh = new LinearLayout.LayoutParams(dp(42), dp(44));
+        refresh.setMargins(dp(4), 0, 0, 0);
+        controls.addView(relayRefresh, refresh);
+        fullButton("Chapters", this::showRelayChapters);
+        relayChapters = buttons.get(buttons.size() - 1);
+        fullButton(paired ? "Re-pair watch" : "Pair watch", this::pairRelay);
+        if (paired) fullButton("Forget Relay", this::forgetRelay);
+        relayNotice = paired ? "Start Relay playback" : "Pair in Relay settings first";
+        renderRelayCard();
+        if (paired && relayCardActive()) scheduleRelayPoll(0);
+    }
+
+    private static String playbackTime(long ms) {
+        if (ms < 0) return "—";
+        long seconds = ms / 1000;
+        return String.format(java.util.Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    }
+
+    private long relayAge() { return Math.max(0, SystemClock.elapsedRealtime() - relayReceivedAt); }
+
+    private void renderRelayCard() {
+        if (page != Page.RELAY || relayLeft == null) return;
+        PlaybackWire.Snapshot value = relaySnapshot;
+        long age = relayAge();
+        boolean fresh = value != null && age <= PlaybackWire.MAX_ESTIMATE_MS;
+        boolean paired = device != null && relayClient.paired(device.id());
+        if (value == null) {
+            relayLeft.setText("—");
+            relayEnd.setText("End —");
+            relayPosition.setText("— / —");
+            relayProgress.setProgress(0);
+        } else {
+            long remaining = value.remaining(age);
+            long position = value.estimate(age);
+            relayLeft.setText((!fresh && remaining >= 0 ? "≈ " : "") + playbackTime(remaining));
+            String now = android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date());
+            String end = remaining >= 0 && value.state == PlaybackWire.State.PLAYING && fresh
+                    ? "≈ " + android.text.format.DateFormat.getTimeFormat(this)
+                    .format(new java.util.Date(System.currentTimeMillis() + remaining)) : "—";
+            relayEnd.setText("Now " + now + " · End " + end);
+            relayPosition.setText(playbackTime(position) + " / " + playbackTime(value.durationMs));
+            relayProgress.setProgress(value.durationMs > 0 ? (int)Math.min(1000,
+                    position * 1000 / value.durationMs) : 0);
+        }
+        if (status != null) status.setText(!relayNotice.isEmpty() ? relayNotice : !fresh ? "Snapshot stale · refresh" :
+                value.state.name() + " · " + (age / 1000) + " s ago");
+        relayToggle.setText(value != null && value.playWhenReady ? "Pause" : "Play");
+        relayToggle.setEnabled(fresh && !relayInFlight && !busy);
+        int count = value == null ? 0 : value.chapters().length;
+        relayChapters.setText(count == 0 ? "Chapters · —" : "Chapters (" + count + ")");
+        relayChapters.setEnabled(fresh && count > 0 && value.seekable && !relayInFlight && !busy);
+        relayRefresh.setEnabled(paired && !relayInFlight && !busy);
+    }
+
+    private void scheduleRelayPoll(long delay) {
+        idleHandler.removeCallbacks(relayPoll);
+        if (relayCardActive() && relayClient.paired(device.id())) idleHandler.postDelayed(relayPoll, delay);
+    }
+
+    private void relayRequest(String verb, String session, long chapter) {
+        if (!relayCardActive() || !relayClient.paired(device.id()) || relayInFlight) return;
+        if (busy) {
+            if ("STATE".equals(verb)) scheduleRelayPoll(1000);
+            return;
+        }
+        DeviceStore.Device selected = device;
+        long generation = relayGeneration, epoch = visibilityEpoch;
+        relayInFlight = true;
+        idleHandler.removeCallbacks(relayPoll);
+        idleHandler.removeCallbacks(wifiIdleRelease);
+        relayNotice = "STATE".equals(verb) && relaySnapshot != null ? "" : "Connecting to Relay…";
+        renderRelayCard();
+        worker.execute(() -> {
+            long started = Diagnostics.now();
+            PlaybackWire.Snapshot result = null;
+            String errorText = null;
+            try {
+                if (generation != relayGeneration || epoch != visibilityEpoch) throw new java.io.IOException("Inactive");
+                result = relayClient.request(selected.id(), selected.ip(), verb, session, chapter);
+                Diagnostics.event("RELAY_PLAYBACK", verb + "_OK", Diagnostics.now() - started);
+            } catch (Exception error) {
+                Diagnostics.failure("RELAY_PLAYBACK", error, started);
+                if (error instanceof javax.net.ssl.SSLHandshakeException) errorText = "TLS changed · re-pair Relay";
+                else if (error instanceof java.net.ConnectException) errorText = "Start playback · tap refresh";
+                else if (error instanceof java.io.IOException && error.getMessage() != null &&
+                        error.getMessage().startsWith("Relay: ")) errorText = error.getMessage();
+                else errorText = "Relay unreachable · refresh";
+            }
+            PlaybackWire.Snapshot snapshot = result;
+            String error = errorText;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (generation != relayGeneration || epoch != visibilityEpoch || device != selected || !relayCardActive()) {
+                    // A late response never updates a different card or sends another request.
+                    if (!busy && !relayInFlight) scheduleIdleRelease();
+                    return;
+                }
+                relayInFlight = false;
+                relayNotice = error == null ? "" : error;
+                if (snapshot != null) {
+                    relaySnapshot = snapshot;
+                    relayReceivedAt = SystemClock.elapsedRealtime();
+                    if (notificationsAllowed()) RemoteOngoing.publishPlayback(this, selected.name(), snapshot);
+                    idleHandler.removeCallbacks(relayTick);
+                    idleHandler.post(relayTick);
+                    scheduleRelayPoll(RELAY_POLL_MS);
+                } else {
+                    relaySnapshot = null;
+                    idleHandler.removeCallbacks(relayTick);
+                    // Do not repeatedly wake Wi-Fi when the TV is not playing or is unreachable.
+                    refreshOngoing(false);
+                }
+                renderRelayCard();
+                scheduleIdleRelease();
+            });
+        });
+    }
+
+    private void toggleRelayPlayback() {
+        PlaybackWire.Snapshot value = relaySnapshot;
+        if (value == null || relayAge() > PlaybackWire.MAX_ESTIMATE_MS) return;
+        relayRequest(value.playWhenReady ? "PAUSE" : "PLAY", value.session, -1);
+    }
+
+    private void showRelayChapters() {
+        PlaybackWire.Snapshot value = relaySnapshot;
+        if (value == null || relayInFlight || relayAge() > PlaybackWire.MAX_ESTIMATE_MS || !value.seekable) return;
+        long[] chapters = value.chapters();
+        if (chapters.length == 0) return;
+        String[] labels = new String[chapters.length];
+        long position = value.estimate(relayAge());
+        int current = -1;
+        for (int i = 0; i < chapters.length; i++) {
+            labels[i] = (i + 1) + " · " + playbackTime(chapters[i]);
+            if (chapters[i] <= position) current = i;
+        }
+        idleHandler.removeCallbacks(relayPoll);
+        AlertDialog chaptersDialog = new AlertDialog.Builder(this).setTitle("Chapters")
+                .setSingleChoiceItems(labels, current, (dialog, i) -> {
+                    dialog.dismiss();
+                    PlaybackWire.Snapshot latest = relaySnapshot;
+                    if (latest != null && latest.session.equals(value.session) && latest.seekable &&
+                            latest.hasChapter(chapters[i]) && relayAge() <= PlaybackWire.MAX_ESTIMATE_MS)
+                        relayRequest("CHAPTER", value.session, chapters[i]);
+                }).setNegativeButton("Cancel", null).create();
+        chaptersDialog.setOnDismissListener(d -> {
+            if (!relayInFlight && relaySnapshot != null) scheduleRelayPoll(RELAY_POLL_MS);
+        });
+        chaptersDialog.show();
+    }
+
+    private void pairRelay() {
+        if (busy || relayInFlight || device == null || !relayCardActive()) return;
+        DeviceStore.Device selected = device;
+        stopRelayCard();
+        new AlertDialog.Builder(this).setTitle("Pair Relay")
+                .setMessage("On the TV: Relay → General settings → Watch playback → Pair watch. Leave its PIN screen open.")
+                .setNegativeButton("Cancel", (d, w) -> scheduleRelayPoll(0))
+                .setPositiveButton("Connect", (d, w) -> {
+                    if (!relayCardActive() || device != selected) return;
+                    run("Reading Relay fingerprint…", () -> relayClient.inspect(selected.ip()), fingerprint ->
+                            confirmRelayPair(selected, fingerprint));
+                }).show();
+    }
+
+    private void confirmRelayPair(DeviceStore.Device selected, String fingerprint) {
+        if (!relayCardActive() || device != selected) return;
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(8), dp(4), dp(8), dp(4));
+        form.addView(label("Compare with TV:\n" + PlaybackWire.fingerprintDisplay(fingerprint), 13, ACCENT));
+        EditText code = new EditText(this);
+        code.setSingleLine(true); code.setHint("TV PIN");
+        code.setInputType(InputType.TYPE_CLASS_NUMBER);
+        code.setFilters(new android.text.InputFilter[]{ new android.text.InputFilter.LengthFilter(6) });
+        form.addView(code);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Match fingerprint?")
+                .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Match & pair", null).create();
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            String pin = code.getText().toString();
+            if (!PlaybackWire.isPin(pin)) { code.setError("Six digits"); return; }
+            if (!relayCardActive() || device != selected) { dialog.dismiss(); return; }
+            dialog.dismiss();
+            run("Pairing Relay…", () -> { relayClient.pair(selected.id(), selected.ip(), fingerprint, pin); return true; },
+                    ignored -> {
+                        showRelayCard();
+                        relayNotice = "Paired · start playback";
+                        idleHandler.removeCallbacks(relayPoll);
+                        renderRelayCard();
+                    });
+        }));
+        dialog.show();
+    }
+
+    private void forgetRelay() {
+        if (device == null || busy || relayInFlight) return;
+        DeviceStore.Device selected = device;
+        new AlertDialog.Builder(this).setTitle("Forget Relay pairing?")
+                .setMessage("You can also revoke access in Relay on the TV.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Forget", (dialog, which) -> {
+                    if (device != selected || !relayCardActive()) return;
+                    relayClient.forget(selected.id());
+                    refreshOngoing(false);
+                    showRelayCard();
+                }).show();
     }
 
     private void showMediaCard() {
@@ -714,6 +989,7 @@ public final class MainActivity extends Activity {
                     for (AppShortcut app : shortcuts.load(previous.id())) shortcuts.pin(replacement.id(), app);
                 }
                 shortcuts.forget(previous.id());
+                relayClient.forget(previous.id());
             }
         }
         registry = state;
@@ -1099,7 +1375,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private boolean rotaryPage() { return page == Page.REMOTE || page == Page.MEDIA; }
+    private boolean rotaryPage() { return page == Page.REMOTE || page == Page.MEDIA || page == Page.RELAY; }
 
     @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
         if (event.getActionMasked() != MotionEvent.ACTION_SCROLL
@@ -1250,12 +1526,14 @@ public final class MainActivity extends Activity {
         if (next) {
             wifi.start(); // no request until an actual command, discovery or explicit check
             Diagnostics.event("SCREEN", "ACTIVE", -1);
+            if (page == Page.RELAY && relayClient != null) scheduleRelayPoll(0);
         } else {
             suspendNetwork();
         }
     }
 
     private void suspendNetwork() {
+        stopRelayCard();
         resetRotary();
         idleHandler.removeCallbacks(wifiIdleRelease);
         cancelGooglePair("Pairing cancelled · reopen and retry.");
@@ -1317,8 +1595,16 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        relayResumed = true;
         updateInteractive(isScreenInteractive());
         if (device != null) refreshOngoing(true);
+        if (page == Page.RELAY && relaySnapshot == null) scheduleRelayPoll(0);
+    }
+
+    @Override protected void onPause() {
+        relayResumed = false;
+        if (page == Page.RELAY) { stopRelayCard(); renderRelayCard(); }
+        super.onPause();
     }
 
     @Override protected void onStop() {
@@ -1331,6 +1617,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        stopRelayCard();
         cancelGooglePair("Pairing cancelled.");
         closeGoogleRemote();
         idleHandler.removeCallbacks(wifiIdleRelease);

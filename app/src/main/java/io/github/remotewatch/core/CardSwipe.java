@@ -6,7 +6,7 @@ public final class CardSwipe {
 
     public enum Destination {
         DISABLED("Disabled"), REMOTE("Remote"), MEDIA("Media"), APPS("Apps"),
-        DEVICES("My TVs"), SETTINGS("Settings"), CARDS("Cards");
+        DEVICES("My TVs"), SETTINGS("Settings"), CARDS("Cards"), RELAY("Relay");
         public final String label;
         Destination(String label) { this.label = label; }
     }

@@ -2,12 +2,12 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.5** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.6** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
 
-Tap the Cards (▦) sector to reach Media, Apps, My devices and Settings.
+Tap the Cards (▦) sector to reach Media, Apps, My devices, Settings and Relay playback.
 The TV options key remains in Media. Return by tapping a page's heading.
 The device name opens My devices; the status strip opens Last status.
 Optional interior swipes on the remote: right-to-left for Media, up for
@@ -44,6 +44,26 @@ Stremio are optional presets, not assumed installed. Press a pinned app to
 launch; long-press or Manage pinned apps to unpin. No catalog polling, icon
 downloads, ADB or cloud; the optional Relay integration uses only its local link handler. A successful socket write is not
 proof that an app opened.
+
+**Relay playback (Relay v0.1.26+)** is an independent per-TV pairing.
+On the TV, open Relay → General settings → Watch playback → Pair watch.
+On the selected watch TV, open Cards → Relay playback → Pair watch.
+Compare the displayed public-key fingerprint (all four groups) before entering
+the six-digit PIN. Start playback, then tap Refresh. Relay listens only for
+the active player (or the explicit short pairing window) over pinned TLS.
+The watch stores the credential separately, encrypted with Android Keystore.
+
+The Relay card displays remaining time at playback speed, local time, estimated
+end, progress and play/pause. The chapter list contains numeric markers from
+simple Matroska chapters encountered during normal reads, with chapter seek
+only when supported. No extra download, names, ordered/nested chapters or MP4
+chapter parsing yet. While the card is resumed and screen on, poll every 12 s
+after a successful reply; interpolate locally each second, stop on screen-off,
+navigation or failure, and refresh explicitly or on return. The Ongoing
+activity can display a clearly approximate native countdown from the last
+snapshot, without a wake lock or background network polling; external changes
+while asleep are not reflected until the next refresh. The existing remote
+protocols and launcher integration remain independent.
 
 A selected TV is remembered, but selecting it does not open a connection.
 The watch requests its own saved Wi-Fi network on input, discovery or an
