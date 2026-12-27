@@ -40,7 +40,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
- * An experimental, one-host BLE HID peripheral (HOGP), independent of Classic HID.
+ * A BLE HID peripheral (HOGP), independent of Classic HID; one active host at a time.
  * No global Bluetooth adapter name/class changes and no automatic bonding.
  * Android enforces encrypted attribute access. A bonded host must also be explicitly
  * approved on the watch before any input reports are sent.
@@ -79,7 +79,7 @@ public final class BleHidBackend implements RemoteBackend {
     private BluetoothDevice refreshTarget;
     private final Runnable securityGrace = this::onSecurityGrace;
     private final Runnable refreshResume = this::resumeRefresh;
-    private boolean foreground, disposed, ready, subscribed, suspended, waitingNotification;
+    private boolean foreground, disposed, ready, subscribed, subscriptionKnown, suspended, waitingNotification;
     private int mtu = 23, notificationResult = -1;
     private byte[] lastInput = BleHidProtocol.neutral();
     private UUID adding;
@@ -94,6 +94,7 @@ public final class BleHidBackend implements RemoteBackend {
         adapter = manager == null ? null : manager.getAdapter();
         this.status = status;
         trust = this.context.getSharedPreferences("ble_hid_trust_v1", Context.MODE_PRIVATE);
+        migrateLegacyTrust();
     }
 
     private void update(String message, String event) {
@@ -258,18 +259,69 @@ public final class BleHidBackend implements RemoteBackend {
         catch (RuntimeException ignored) { return false; }
     }
 
+    private static final String APPROVED_PREFIX = "approved.", CCC_PREFIX = "ccc.", LAST_HOST = "last_address";
+    private static String approvalKey(String address) { return APPROVED_PREFIX + address; }
+    private static String cccKey(String address) { return CCC_PREFIX + address; }
+
+    /** Migrate the single host from 0.1.1.8/9 without erasing any system bond. */
+    private void migrateLegacyTrust() {
+        String old = trust.getString("address", "");
+        if (old.isEmpty()) return;
+        SharedPreferences.Editor edit = trust.edit().remove("address").remove("ccc");
+        if (BluetoothAdapter.checkBluetoothAddress(old) && !trust.contains(approvalKey(old))) {
+            edit.putBoolean(approvalKey(old), true).putString(LAST_HOST, old);
+            // Old false also meant "CCC not seen". Do not invent a known disabled value.
+            if (trust.getBoolean("ccc", false)) edit.putBoolean(cccKey(old), true);
+            Diagnostics.event("BLE_HID", "HOST_REGISTRY_MIGRATED", -1);
+        }
+        edit.apply();
+    }
+
     private boolean remembered(BluetoothDevice d) {
-        return d != null && isBonded(d) && d.getAddress().equals(trust.getString("address", ""));
+        return d != null && isBonded(d) && trust.getBoolean(approvalKey(d.getAddress()), false);
+    }
+
+    public synchronized boolean isRemembered(BluetoothDevice d) { return remembered(d); }
+
+    private void revoke(String address) {
+        SharedPreferences.Editor edit = trust.edit().remove(approvalKey(address)).remove(cccKey(address));
+        if (address.equals(trust.getString(LAST_HOST, ""))) edit.remove(LAST_HOST);
+        edit.apply();
+    }
+
+    private void saveCurrentHost(BluetoothDevice d) {
+        String address = d.getAddress();
+        SharedPreferences.Editor edit = trust.edit().putBoolean(approvalKey(address), true)
+                .putString(LAST_HOST, address);
+        if (subscriptionKnown) edit.putBoolean(cccKey(address), subscribed);
+        else edit.remove(cccKey(address));
+        edit.apply();
     }
 
     private BluetoothDevice rememberedHost() {
-        String address = trust.getString("address", "");
-        if (address.isEmpty()) return null;
         try {
-            for (BluetoothDevice d : adapter.getBondedDevices())
-                if (address.equals(d.getAddress()) && isBonded(d)) return d;
-            trust.edit().clear().apply();
-            Diagnostics.event("BLE_HID", "REMEMBERED_BOND_MISSING", -1);
+            Set<BluetoothDevice> bonds = adapter.getBondedDevices();
+            Set<String> addresses = new HashSet<>();
+            List<BluetoothDevice> approvedBonds = new ArrayList<>();
+            for (BluetoothDevice d : bonds) {
+                if (!isBonded(d)) continue;
+                addresses.add(d.getAddress());
+                if (remembered(d)) approvedBonds.add(d);
+            }
+            // Scope invalidation to the removed peer; other TVs stay remembered.
+            for (String key : trust.getAll().keySet()) {
+                if (!key.startsWith(APPROVED_PREFIX)) continue;
+                String address = key.substring(APPROVED_PREFIX.length());
+                if (!addresses.contains(address) && BluetoothAdapter.checkBluetoothAddress(address)
+                        && adapter.getRemoteDevice(address).getBondState() == BluetoothDevice.BOND_NONE) {
+                    revoke(address);
+                    Diagnostics.event("BLE_HID", "REMEMBERED_BOND_MISSING", -1);
+                }
+            }
+            String last = trust.getString(LAST_HOST, "");
+            for (BluetoothDevice d : approvedBonds)
+                if (last.equals(d.getAddress())) return d;
+            if (approvedBonds.size() == 1) return approvedBonds.get(0);
         } catch (RuntimeException error) {
             Diagnostics.event("BLE_HID", "REMEMBERED_LOOKUP_FAILED", -1);
         }
@@ -277,16 +329,38 @@ public final class BleHidBackend implements RemoteBackend {
     }
 
     public synchronized List<BluetoothDevice> pairedHosts() {
-        return new ArrayList<>(adapter.getBondedDevices());
+        List<BluetoothDevice> devices = new ArrayList<>(adapter.getBondedDevices());
+        // Known working hosts first; retain all OS bonds as device type can be uncertain.
+        devices.sort((a, b) -> {
+            int order = Boolean.compare(remembered(b), remembered(a));
+            if (order != 0) return order;
+            String na = a.getName(), nb = b.getName();
+            return (na == null ? "" : na).compareToIgnoreCase(nb == null ? "" : nb);
+        });
+        return devices;
     }
 
     /** Explicit selection, never infer identity from a device name or random address. */
     public synchronized void reconnect(BluetoothDevice d) throws IOException {
         if (!foreground || !isBonded(d) || server == null) throw new IOException("Paired host unavailable.");
-        if (host != null && !isHost(d)) throw new IOException("Disconnect current host first.");
         cancelRefresh();
         cancelPendingReconnect();
+        stopAds();
+        if (!d.equals(expected)) automaticRefreshUsed = false;
         expected = d;
+        if (host != null && !isHost(d)) {
+            BluetoothDevice old = host;
+            boolean wasApproved = authorized();
+            clearPeer();
+            if (wasApproved) {
+                try { server.cancelConnection(old); }
+                catch (RuntimeException error) {
+                    Diagnostics.event("BLE_HID", "HOST_SWITCH_CANCEL_ERROR", -1);
+                }
+            }
+            automaticRefreshUsed = false;
+            Diagnostics.event("BLE_HID", "HOST_SWITCH OLD_APPROVED=" + wasApproved, -1);
+        }
         Diagnostics.event("BLE_HID", "USER_RECONNECT REMEMBERED=" + remembered(d), -1);
         if (host != null) {
             if (needsSecurityRefresh()) beginRefresh("USER_SELECTED");
@@ -319,9 +393,11 @@ public final class BleHidBackend implements RemoteBackend {
 
     public synchronized void forgetApproval() {
         cancelRefresh();
-        trust.edit().clear().apply();
-        approved = null;
-        Diagnostics.event("BLE_HID", "APPROVAL_FORGOTTEN", -1);
+        BluetoothDevice target = host != null ? host : expected != null ? expected : rememberedHost();
+        if (target == null) { status.accept("No selected BLE host"); return; }
+        revoke(target.getAddress());
+        if (isHost(target)) approved = null;
+        Diagnostics.event("BLE_HID", "SELECTED_APPROVAL_FORGOTTEN", -1);
         status.accept(checkState());
     }
 
@@ -421,7 +497,9 @@ public final class BleHidBackend implements RemoteBackend {
         host = d;
         boolean trusted = remembered(d);
         approved = trusted ? d : null;
-        subscribed = trusted && trust.getBoolean("ccc", false);
+        subscriptionKnown = trusted && trust.contains(cccKey(d.getAddress()));
+        subscribed = subscriptionKnown && trust.getBoolean(cccKey(d.getAddress()), false);
+        if (trusted) trust.edit().putString(LAST_HOST, d.getAddress()).apply();
         suspended = false; mtu = 23; lastInput = BleHidProtocol.neutral(); connectedAt = Diagnostics.now();
         if (d.equals(reconnectPending)) {
             reconnectPending = null;
@@ -457,11 +535,11 @@ public final class BleHidBackend implements RemoteBackend {
                 if (d == null) return;
                 if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(i.getAction())
                         && i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1) == BluetoothDevice.BOND_NONE) {
-                    if (d.getAddress().equals(trust.getString("address", ""))) {
-                        trust.edit().clear().apply();
-                        if (isHost(d)) { approved = null; subscribed = false; }
+                    if (trust.contains(approvalKey(d.getAddress()))) {
+                        revoke(d.getAddress());
                         Diagnostics.event("BLE_HID", "BOND_REMOVED_TRUST_CLEARED", -1);
                     }
+                    if (isHost(d)) { approved = null; subscribed = false; subscriptionKnown = false; }
                     encryptedPeers.remove(d);
                 } else if (Build.VERSION.SDK_INT >= 36 &&
                         BluetoothDevice.ACTION_ENCRYPTION_CHANGE.equals(i.getAction())
@@ -504,8 +582,8 @@ public final class BleHidBackend implements RemoteBackend {
     public synchronized String checkState() {
         if (host != null) {
             if (!bonded()) return "BLE linked · complete system pairing";
+            if (!authorized()) return "BLE bonded · approve host";
             if (!subscribed) return "BLE bonded · waiting for HID subscription";
-            if (!authorized()) return "BLE ready · approve host";
             if (!encryptedPeers.contains(host)) return "BLE waiting for encrypted HID link";
             if (suspended) return "BLE host suspended";
             return "BLE HID connected";
@@ -518,8 +596,25 @@ public final class BleHidBackend implements RemoteBackend {
         if (!foreground || !isHost(candidate) || !bonded()) throw new IOException("No bonded BLE host to approve.");
         approved = candidate;
         expected = candidate;
-        trust.edit().putString("address", candidate.getAddress()).putBoolean("ccc", subscribed).apply();
+        saveCurrentHost(candidate);
         update(checkState(), "HOST_APPROVED SUBSCRIBED=" + subscribed + " SAVED=true");
+        scheduleSecurityGrace(EXISTING_SECURITY_GRACE_MS);
+    }
+
+    /** Migration-only recovery for a known previously working host whose CCC
+     * was overwritten by a pre-multi-host build. Never override an actual CCC
+     * write or a known disabled subscription. The user must confirm the prior
+     * subscription explicitly, and encryption/bond gates still apply. */
+    public synchronized boolean canRestorePreviousSubscription(BluetoothDevice d) {
+        return foreground && isHost(d) && bonded() && !subscriptionKnown;
+    }
+    public synchronized void restorePreviousSubscription(BluetoothDevice d) throws IOException {
+        if (!canRestorePreviousSubscription(d))
+            throw new IOException("No eligible bonded host with missing subscription history.");
+        approved = d; expected = d; subscriptionKnown = true; subscribed = true;
+        saveCurrentHost(d);
+        update(checkState(), "HOST_CCC_USER_RECOVERED SAVED=true");
+        scheduleSecurityGrace(EXISTING_SECURITY_GRACE_MS);
     }
 
     private void clearPeer() {
@@ -528,7 +623,7 @@ public final class BleHidBackend implements RemoteBackend {
             connectedPeers.remove(host);
             encryptedPeers.remove(host);
         }
-        host = null; approved = null; subscribed = false; suspended = false;
+        host = null; approved = null; subscribed = false; subscriptionKnown = false; suspended = false;
         waitingNotification = false; notificationResult = -1; mtu = 23;
         lastInput = BleHidProtocol.neutral();
         notifyAll();
@@ -690,9 +785,10 @@ public final class BleHidBackend implements RemoteBackend {
                     int result = REQUEST_NOT_SUPPORTED;
                     if (isHost(d) && desc.getUuid().equals(BleHidProtocol.CCC) && !prepared && offset == 0) {
                         if (BleHidProtocol.validCcc(value)) {
-                            subscribed = value[0] == 1; result = BluetoothGatt.GATT_SUCCESS;
+                            subscribed = value[0] == 1; subscriptionKnown = true;
+                            result = BluetoothGatt.GATT_SUCCESS;
                             if (authorized() && remembered(d))
-                                trust.edit().putBoolean("ccc", subscribed).apply();
+                                trust.edit().putBoolean(cccKey(d.getAddress()), subscribed).apply();
                             update(checkState(), "CCC ENABLED=" + subscribed + " BONDED=" + bonded());
                         } else result = INVALID_LENGTH;
                     }

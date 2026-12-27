@@ -450,13 +450,14 @@ public final class MainActivity extends Activity {
         fullButton("Choose paired BLE host", this::chooseBleHost);
         fullButton("Pair another BLE host", () -> { if (ble != null) ble.pairAnother(); });
         fullButton("Approve bonded host", this::approveBleHost);
+        fullButton("Recover prior HID subscription", this::recoverBleSubscription);
         addControls();
         fullButton("Check BLE state", () -> { if (ble != null) setStatus(ble.checkState()); });
         fullButton("Disconnect host", () -> { if (ble != null) ble.disconnect(); });
         fullButton("Retry BLE", this::enterBle);
-        fullButton("Forget BLE approval", () -> new AlertDialog.Builder(this)
-                .setTitle("Forget remembered BLE host?")
-                .setMessage("System pairing is not removed. You must approve the host again.")
+        fullButton("Forget selected BLE approval", () -> new AlertDialog.Builder(this)
+                .setTitle("Forget selected BLE host?")
+                .setMessage("Other approved hosts and system pairing are not removed.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Forget", (dialog, which) -> { if (ble != null) ble.forgetApproval(); }).show());
         fullButton("Return to Fire TV", this::leaveBle);
@@ -474,7 +475,12 @@ public final class MainActivity extends Activity {
             for (int i = 0; i < labels.length; i++) {
                 BluetoothDevice d = devices.get(i);
                 String name = d.getName();
-                labels[i] = (name == null ? "Bluetooth device" : name) + " · " + d.getAddress();
+                String type = d.getType() == BluetoothDevice.DEVICE_TYPE_LE ? "LE"
+                        : d.getType() == BluetoothDevice.DEVICE_TYPE_DUAL ? "Dual"
+                        : d.getType() == BluetoothDevice.DEVICE_TYPE_CLASSIC ? "Classic" : "?";
+                labels[i] = (target.isRemembered(d) ? "Saved · " : "")
+                        + (name == null ? "Bluetooth device" : name) + " · " + type
+                        + " · " + d.getAddress();
             }
             new AlertDialog.Builder(this).setTitle("Choose paired BLE host")
                     .setItems(labels, (dialog, index) -> {
@@ -483,6 +489,29 @@ public final class MainActivity extends Activity {
                         catch (java.io.IOException error) { setStatus(error.getMessage()); }
                     }).setNegativeButton("Cancel", null).show();
         } catch (RuntimeException error) { setStatus("Paired devices unavailable"); }
+    }
+
+    private void recoverBleSubscription() {
+        BleHidBackend target = ble;
+        if (target == null) return;
+        BluetoothDevice candidate = target.candidate();
+        if (!target.canRestorePreviousSubscription(candidate)) {
+            setStatus("No missing subscription history to recover");
+            return;
+        }
+        String name;
+        try { name = candidate.getName(); }
+        catch (RuntimeException error) { name = null; }
+        new AlertDialog.Builder(this).setTitle("Restore prior HID subscription?")
+                .setMessage((name == null ? "Connected Bluetooth device" : name) + " · " + candidate.getAddress()
+                        + "\nOnly confirm if this exact, still-paired device previously worked in REmote Watch."
+                        + "\nRestores the missing enabled subscription from older builds; it never overrides a known disabled CCC.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Restore", (dialog, which) -> {
+                    if (ble != target) return;
+                    try { target.restorePreviousSubscription(candidate); setStatus(target.checkState()); }
+                    catch (java.io.IOException error) { setStatus(error.getMessage()); }
+                }).show();
     }
 
     private void approveBleHost() {

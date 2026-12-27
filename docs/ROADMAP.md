@@ -234,3 +234,27 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
   reopen and enter BLE. Look for SECURITY_REFRESH_BEGIN, SECURITY_REFRESH_RECONNECT,
   LE_ENCRYPTION=true/ENCRYPTED_GATT_TRAFFIC and BLE_REPORT PRESS_OK, without user
   intervention. If unavailable, keep the input blocked; no infinite recovery loop.
+
+## Multi-host BLE and TV probe cleanup (0.1.1.10)
+- User confirmed Fire TV also pairs and accepts BLE HID via Probe. Returning to
+  the already-bonded TCL showed "waiting for HID subscription": the old
+  single-host preference had overwritten the TCL's saved CCC with the Fire TV's.
+- Store approval and known CCC independently for each exact bonded address;
+  distinguish unknown CCC from explicitly disabled CCC. Remember the last
+  connected/approved host and migrate the one legacy entry if present.
+- The paired-host selector shows remembered hosts first, with transport suffixes.
+  Selecting a different host switches the active app session without unbonding.
+  Revoking one host or receiving BOND_NONE removes only that host's records.
+- Older builds cannot reconstruct overwritten records automatically. For a
+  previously verified, still-bonded host only, the user may explicitly recover
+  the prior enabled subscription using "Recover prior HID subscription".
+  This requires the currently selected exact bonded peer and missing CCC
+  history; refuses to override an observed or stored disabled CCC. Bond,
+  authorization, encryption and foreground gates remain enforced. If recovery
+  fails, do a fresh pairing for that host only.
+- Probe now uses short fixed-height rows with HID advertisements placed first,
+  keeps full UUIDs/class in logcat, and records BLE advertising flags and raw
+  GAP Appearance for further discovery investigation.
+- Verify TCL -> Fire TV -> TCL without re-pairing, then close/reopen the watch
+  on each last-used host. Upgrade the Probe on Fire TV only if desired;
+  existing pairing utility continues to work.

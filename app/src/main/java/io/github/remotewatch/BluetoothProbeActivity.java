@@ -23,6 +23,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
 import android.util.Log;
+import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -74,9 +76,12 @@ public final class BluetoothProbeActivity extends Activity {
         status.setText("Make the watch visible, then select Classic or BLE scan.");
         root.addView(status);
         ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.setClipToPadding(true);
         results = new LinearLayout(this);
         results.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(results);
+        results.setClipChildren(true);
+        scroll.addView(results, new ScrollView.LayoutParams(-1, -2));
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
         Log.i(TAG, "PROBE_START SDK=" + Build.VERSION.SDK_INT);
@@ -207,6 +212,25 @@ public final class BluetoothProbeActivity extends Activity {
         return clean.length() > 80 ? clean.substring(0, 80) : clean;
     }
 
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /** Parse GAP Appearance (AD type 0x19) from raw TLV advertising data. */
+    private static String appearance(ScanRecord record) {
+        if (record == null) return "n/a";
+        byte[] raw = record.getBytes();
+        if (raw == null) return "absent";
+        for (int i = 0; i < raw.length;) {
+            int length = raw[i++] & 0xff;
+            if (length == 0 || length > raw.length - i) break;
+            if ((raw[i] & 0xff) == 0x19 && length == 3)
+                return String.format("0x%04X", (raw[i + 1] & 0xff) | ((raw[i + 2] & 0xff) << 8));
+            i += length;
+        }
+        return "absent";
+    }
+
     private static String suffix(BluetoothDevice d) {
         String a = d.getAddress();
         return a.length() >= 5 ? a.substring(a.length() - 5) : "?";
@@ -226,6 +250,8 @@ public final class BluetoothProbeActivity extends Activity {
                 + " MAJOR=" + (clazz == null ? "?" : String.format("0x%04X", clazz.getMajorDeviceClass()))
                 + " CLASS=" + (clazz == null ? "?" : String.format("0x%04X", clazz.getDeviceClass()))
                 + " ADV_HID=" + (r == null ? "n/a" : hid)
+                + " ADV_FLAGS=" + (r == null ? "n/a" : r.getAdvertiseFlags())
+                + " APPEARANCE=" + appearance(r)
                 + " CONNECTABLE=" + (connectable == null ? "?" : connectable)
                 + " ADV_UUIDS=" + (advertised == null ? "[]" : advertised)
                 + " CACHED_UUIDS=" + Arrays.toString(d.getUuids());
@@ -236,11 +262,21 @@ public final class BluetoothProbeActivity extends Activity {
         if (row == null) {
             row = new Button(this);
             row.setAllCaps(false);
+            row.setSingleLine(true);
+            row.setEllipsize(TextUtils.TruncateAt.END);
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setTextSize(15);
             row.setOnClickListener(v -> pairDialog(d));
-            results.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            // Fixed-height, single-line rows: Fire OS's widget theme may not
+            // measure long wrapping UUID strings correctly on low-resolution TVs.
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(58));
+            lp.bottomMargin = dp(4);
+            results.addView(row, hid ? 0 : results.getChildCount(), lp);
             rows.put(key, row);
         }
-        row.setText(details);
+        // Keep detailed class, UUIDs and flags in logcat, not in scrollable buttons.
+        row.setText(cleanName(name) + " · …:" + suffix(d) + " · " + source
+                + (hid ? " · HID" : "") + (d.getBondState() == BluetoothDevice.BOND_BONDED ? " · Paired" : ""));
     }
 
     private void pairDialog(BluetoothDevice device) {
