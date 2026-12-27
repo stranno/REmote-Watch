@@ -5,7 +5,7 @@ An independent, local-only Wear OS remote. Phone companion not required.
 One interface, several protocol adapters. Initial hardware: Galaxy Watch7,
 Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 
-## v0.1.0 — Fire TV protocol proof of concept (this patch)
+## v0.1.0 — Fire TV protocol proof of concept
 - Native Java Android Activity tailored to a round watch and no runtime libraries.
 - Private IPv4 input; direct Wi-Fi network selection. TV must be awake.
 - Inspect certificate, explicit trust-on-first-use, then require its exact SHA-256
@@ -32,22 +32,32 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
   8009 was reachable; POST /apps/FireTVRemote returned 201 and opened 8080.
 - Probe TCP 8080 on the cold/idle path; activate via DIAL only if necessary,
   wait at most eight seconds for the TCP listener, then proceed with pinned TLS.
-- The one cleartext endpoint is fixed to a private IPv4 address, port 8009,
+- At v0.1.0.2 the cleartext activation endpoint is fixed to a private IPv4 address, port 8009,
   and /apps/FireTVRemote; no redirects, PIN, pairing token, or API key.
 - Never repeat a potentially processed TV control POST automatically. After an
   I/O failure, wake on the next explicit operation instead.
 - Numeric IP entry uses four octet fields, with decimal canonicalization.
 - No DIAL polling or persistent keepalive; no changes to Telegram CI.
 
-## v0.1.1 — Fire TV reliability and convenience
-- SSDP/DIAL discovery, read descriptor only from the responding local host;
-  deduplicate by USN, retain manual fallback and a stored device list.
-- Validate address changes with the retained certificate; don't trust unauthenticated discovery
-  to replace the enrolled identity. Handle certificate rotation with explicit re-pairing.
-- Improve DIAL wake and add deeper standby Wake-on-LAN if the device
-  announces a MAC and the user enrolls it. No persistent keepalive.
-- Tune latency and Wi-Fi acquisition; measure cold launch and RTT on actual watch;
-  safe repeated atomic press rather than hold/release if hardware supports it.
+## v0.1.1 — Diagnostics, discovery and experimental Bluetooth HID
+- DBG: rolling 80-event log, up to 80 successful command durations per transport,
+  session failure counts, and on-demand PSS/Java heap measurements.
+- Wi-Fi acquisition/loss/release, DIAL, TLS inspection, HTTPS, SSDP and HID stages.
+  No device identifiers, addresses, tokens, PINs or server bodies in diagnostics.
+- Active SSDP/DIAL discovery on the selected Wi-Fi network. Deduplicate by sender IP;
+  read bounded descriptors from that same private IPv4 sender, no redirects.
+  Fire TV-like descriptors rank first, other DIAL hosts are labelled; selection is
+  explicit, manual IPv4 remains available, and existing pinned identity is retained.
+- Classic Bluetooth HID keyboard + consumer control proof of concept via
+  BluetoothHidDevice. Pairing is handled by the system; D-pad, Enter, media and
+  candidate Back/Home/Menu/volume mappings. Host-dependent, not a Fire TV protocol.
+- No service, periodic scanning, permanent Wi-Fi request, or input while in
+  background. Existing single Wi-Fi pairing is unchanged.
+- Test on Watch7: register profile, pair from Fire TV or PC, try each key,
+  disconnect and return to app, note whether phone connection remains intact.
+  HID report acceptance measures local stack submission, not host receipt or display.
+- Next: stored multi-device list, certificate-validated IP changes, optional deep
+  standby Wake-on-LAN, rotary/haptics, and refined input mapping after hardware tests.
 
 ## v0.2 — Google TV / Android TV
 - Remote v2 discovery (mDNS _androidtvremote2._tcp), PIN pairing on 6467, command

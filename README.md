@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.0.2 — Fire TV proof of concept (Wi-Fi and DIAL activation hotfixes).** Enter the IP of an awake Fire TV,
+**v0.1.1 — Diagnostics, DIAL discovery and experimental Bluetooth HID.** Discover an awake Fire TV or enter its IP,
 approve its certificate, and pair with the TV's on-screen PIN. Basic navigation
 and play/pause are supported; volume appears when advertised by the device.
 No phone companion, developer settings on the TV, ADB control, or cloud.
@@ -18,6 +18,20 @@ sends an unauthenticated, bodyless POST to the fixed local DIAL port 8009 if
 needed, then waits for the listener. All pairing and remote commands still
 use certificate-pinned HTTPS; commands are never replayed after ambiguous
 network errors.
+
+Use **DBG** for a bounded event history, current memory and rolling command latency
+(last, mean and p95). Diagnostics are enabled by default and can be disabled.
+ADB on the watch can export the app-only log (no addresses, PINs, tokens or device names):
+```powershell
+adb logcat -d -v threadtime -s "REmoteWatch:I" "*:S" | Out-File -Encoding utf8 D:\remotewatch-dbg.txt
+```
+
+**Bluetooth HID** is a separate, foreground-only experimental transport using the
+Android HID Device API. Grant Nearby devices permission, make the watch discoverable,
+and pair it as an input device from the TV (or select an already paired host).
+HID support on the watch firmware and each host's keyboard/media mappings are
+not yet validated. Bluetooth report acceptance is not a TV acknowledgement.
+Return to Fire TV preserves the existing Wi-Fi pairing.
 
 See [roadmap, security notes and hardware test plan](docs/ROADMAP.md).
 

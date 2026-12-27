@@ -1,6 +1,16 @@
 package io.github.remotewatch;
 
 import android.app.Activity;
+import android.Manifest;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import io.github.remotewatch.bluetooth.HidBackend;
+import io.github.remotewatch.core.Diagnostics;
+import io.github.remotewatch.firetv.FireTvDiscovery;
+import java.util.List;
 import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -10,7 +20,6 @@ import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -53,11 +62,15 @@ public final class MainActivity extends Activity {
         if (!busy && wifi != null) wifi.releaseIdle();
     };
     private RemoteBackend backend;
+    private HidBackend hid;
+    private static final int BT_CONNECT = 21, BT_ADVERTISE = 22;
     private FireTvBackend.Device device;
     private Set<RemoteKey> keys = FireTvBackend.basicKeys();
 
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
+        Diagnostics.enable(getPreferences(MODE_PRIVATE).getBoolean("dbg", true));
+        Diagnostics.event("APP", "START", -1);
         store = new DeviceStore(getApplicationContext());
         wifi = new WifiSession(getApplicationContext());
         showSetup();
@@ -164,7 +177,10 @@ public final class MainActivity extends Activity {
         addStatus("Pair an awake Fire TV.");
         TextView info = label("The watch will request its own Wi-Fi connection.", 13, Color.WHITE);
         content.addView(info);
-        fullButton("Pair Fire TV", this::askIp);
+        fullButton("Discover Fire TV", this::discover);
+        fullButton("Manual IP", this::askIp);
+        fullButton("Bluetooth HID", this::enterHid);
+        fullButton("DBG", this::showDebug);
         if (device != null) fullButton("Return to remote", this::showRemote);
     }
 
@@ -172,6 +188,26 @@ public final class MainActivity extends Activity {
         if (device == null || backend == null) { showSetup(); return; }
         screen("Fire TV");
         addStatus(backend.name());
+        addControls();
+        fullButton("Check connection", this::checkConnection);
+        fullButton("Discover Fire TV", this::discover);
+        fullButton("Pair another / reset", this::askIp);
+        fullButton("Bluetooth HID", this::enterHid);
+        fullButton("DBG", this::showDebug);
+        fullButton("Forget device", () -> new AlertDialog.Builder(this)
+                .setTitle("Forget Fire TV?")
+                .setMessage("Remove the saved pairing from this watch. Pair again to reconnect.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Forget", (dialog, which) -> {
+                    store.clear();
+                    device = null;
+                    backend = null;
+                    keys = FireTvBackend.basicKeys();
+                    showSetup();
+                }).show());
+    }
+
+    private void addControls() {
         key(row(), "▲", "Up", RemoteKey.UP, false);
         LinearLayout middle = row();
         key(middle, "◀", "Left", RemoteKey.LEFT, false);
@@ -189,19 +225,141 @@ public final class MainActivity extends Activity {
             key(volume, "♪", "Mute", RemoteKey.MUTE, false);
             key(volume, "+", "Volume up", RemoteKey.VOLUME_UP, false);
         }
-        fullButton("Check connection", this::checkConnection);
-        fullButton("Pair another / reset", this::askIp);
-        fullButton("Forget device", () -> new AlertDialog.Builder(this)
-                .setTitle("Forget Fire TV?")
-                .setMessage("Remove the saved pairing from this watch. Pair again to reconnect.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Forget", (dialog, which) -> {
-                    store.clear();
-                    device = null;
-                    backend = null;
-                    keys = FireTvBackend.basicKeys();
-                    showSetup();
-                }).show());
+    }
+
+    private void showDebug() {
+        TextView log = label(Diagnostics.snapshot(), 10, Color.WHITE);
+        log.setTypeface(Typeface.MONOSPACE);
+        log.setGravity(Gravity.START);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(log);
+        new AlertDialog.Builder(this).setTitle("DBG")
+                .setView(scroll)
+                .setNeutralButton(Diagnostics.enabled() ? "Disable" : "Enable", (d, w) -> {
+                    boolean next = !Diagnostics.enabled();
+                    Diagnostics.enable(next);
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("dbg", next).apply();
+                    showDebug();
+                })
+                .setNegativeButton("Refresh", (d, w) -> showDebug())
+                .setPositiveButton("Close", null).show();
+    }
+
+    private void discover() {
+        run("Discovering DIAL devices…", () -> FireTvDiscovery.scan(wifi), candidates -> {
+            if (candidates.isEmpty()) {
+                setStatus("No DIAL replies · try manual IP.");
+                return;
+            }
+            String[] labels = new String[candidates.size()];
+            for (int i = 0; i < labels.length; i++) labels[i] = candidates.get(i).label();
+            setStatus("Found " + candidates.size() + " DIAL devices.");
+            new AlertDialog.Builder(this).setTitle("Choose Fire TV")
+                    .setItems(labels, (d, i) -> {
+                        String ip = candidates.get(i).ip;
+                        if (device != null && ip.equals(device.ip())) {
+                            activate(device);
+                            checkConnection(); // retain previously pinned identity
+                        } else pairAtIp(ip);
+                    }).setNegativeButton("Cancel", null).show();
+        });
+    }
+
+    private boolean hasPermission(String permission) {
+        return Build.VERSION.SDK_INT < 31 || checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void enterHid() {
+        if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, BT_CONNECT);
+            return;
+        }
+        if (hid != null) hid.close();
+        wifi.releaseIdle();
+        hid = new HidBackend(this, message -> runOnUiThread(() -> {
+            if (hid != null && backend == hid && !isDestroyed() && !busy) setStatus(message);
+        }));
+        backend = hid;
+        keys = EnumSet.allOf(RemoteKey.class);
+        screen("Bluetooth HID");
+        addStatus("Experimental · registering…");
+        addControls();
+        fullButton("Make discoverable", this::makeDiscoverable);
+        fullButton("Connect paired host", this::chooseHost);
+        fullButton("Disconnect host", () -> {
+            HidBackend target = hid;
+            if (target != null) run("Disconnecting…", () -> { target.disconnect(); return true; },
+                    ignored -> setStatus("Disconnect requested."));
+        });
+        fullButton("Retry HID", this::enterHid);
+        fullButton("Return to Fire TV", this::leaveHid);
+        fullButton("DBG", this::showDebug);
+        hid.open();
+    }
+
+    private void leaveHid() {
+        if (hid != null) hid.close();
+        hid = null;
+        backend = null;
+        keys = FireTvBackend.basicKeys();
+        if (device != null) {
+            activate(device);
+            checkConnection();
+        } else showSetup();
+    }
+
+    private void makeDiscoverable() {
+        if (!hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_ADVERTISE}, BT_ADVERTISE);
+            return;
+        }
+        try {
+            Intent intent = new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE);
+            intent.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120);
+            startActivity(intent);
+        } catch (RuntimeException error) {
+            Diagnostics.event("HID_DISCOVERABLE", "UNAVAILABLE", -1);
+            setStatus("Discoverable UI unavailable. Try system BT settings.");
+        }
+    }
+
+    private void chooseHost() {
+        if (hid == null) return;
+        try {
+            List<BluetoothDevice> devices = new ArrayList<>(hid.bonded());
+            if (devices.isEmpty()) { setStatus("No paired hosts · pair from TV."); return; }
+            String[] labels = new String[devices.size()];
+            for (int i = 0; i < labels.length; i++) {
+                String name = devices.get(i).getName();
+                labels[i] = (name == null ? "Bluetooth device" : name) + " · " + devices.get(i).getAddress();
+            }
+            new AlertDialog.Builder(this).setTitle("Choose paired TV / host")
+                    .setItems(labels, (d, i) -> {
+                        HidBackend target = hid;
+                        if (target != null) run("Connecting host…", () -> {
+                            target.connect(devices.get(i));
+                            return true;
+                        }, ignored -> setStatus("Connect requested."));
+                    }).setNegativeButton("Cancel", null).show();
+        } catch (Exception error) { setStatus("Paired devices unavailable."); }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (results.length == 0 || results[0] != PackageManager.PERMISSION_GRANTED) {
+            setStatus("Bluetooth permission denied.");
+            return;
+        }
+        if (requestCode == BT_CONNECT) enterHid();
+        else if (requestCode == BT_ADVERTISE && hid != null) makeDiscoverable();
+    }
+
+    private void pairAtIp(String ip) {
+        run("Wi-Fi / DIAL / TV TLS…", () -> FireTvBackend.inspect(wifi, ip),
+                fingerprint -> {
+                    setStatus("Wi-Fi ready · " + wifi.lastAcquisitionMs() + " ms");
+                    confirmCertificate(ip, fingerprint);
+                });
     }
 
     private void askIp() {
@@ -257,11 +415,7 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 dialog.dismiss();
-                run("Wi-Fi / DIAL / TV TLS…", () -> FireTvBackend.inspect(wifi, ip),
-                        fingerprint -> {
-                            setStatus("Wi-Fi ready · " + wifi.lastAcquisitionMs() + " ms");
-                            confirmCertificate(ip, fingerprint);
-                        });
+                pairAtIp(ip);
             });
             fields[3].setOnEditorActionListener((view, actionId, event) -> {
                 if (actionId == EditorInfo.IME_ACTION_DONE) {
@@ -348,10 +502,16 @@ public final class MainActivity extends Activity {
         if (backend == null || !keys.contains(key)) return;
         RemoteBackend target = backend;
         run("Sending " + key.name() + "…", () -> {
-            long start = SystemClock.elapsedRealtime();
-            target.press(key);
-            return SystemClock.elapsedRealtime() - start;
-        }, elapsed -> setStatus("Sent · " + elapsed + " ms"));
+            long start = Diagnostics.now();
+            boolean ok = false;
+            try {
+                target.press(key);
+                ok = true;
+                return Diagnostics.now() - start;
+            } finally {
+                Diagnostics.command(target instanceof HidBackend, key, ok, Diagnostics.now() - start);
+            }
+        }, elapsed -> setStatus((target instanceof HidBackend ? "HID accepted · " : "Sent · ") + elapsed + " ms"));
     }
 
     private void setBusy(boolean value) {
@@ -365,8 +525,10 @@ public final class MainActivity extends Activity {
         setBusy(true);
         setStatus(message);
         worker.execute(() -> {
+            long started = Diagnostics.now();
             try {
                 T result = operation.call();
+                Diagnostics.event("OPERATION", "OK", Diagnostics.now() - started);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     setBusy(false);
@@ -374,6 +536,7 @@ public final class MainActivity extends Activity {
                     scheduleIdleRelease();
                 });
             } catch (Exception e) {
+                Diagnostics.failure("OPERATION", e, started);
                 // Deliberately do not log server responses, tokens, PINs or addresses.
                 String error = e instanceof SSLHandshakeException
                         ? "TLS failed. Check certificate / IP."
@@ -402,17 +565,21 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         wifi.start();
+        if (hid != null) hid.open();
     }
 
     @Override protected void onStop() {
         idleHandler.removeCallbacks(wifiIdleRelease);
         wifi.stop();
+        if (hid != null) hid.suspend();
         super.onStop();
     }
 
     @Override protected void onDestroy() {
         idleHandler.removeCallbacks(wifiIdleRelease);
         wifi.stop();
+        if (hid != null) hid.close();
+        hid = null;
         worker.shutdown(); // in-flight discrete request may finish; no key is held.
         super.onDestroy();
     }

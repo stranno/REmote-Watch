@@ -1,6 +1,7 @@
 package io.github.remotewatch.firetv;
 
 import android.content.Context;
+import io.github.remotewatch.core.Diagnostics;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -59,6 +60,7 @@ public final class WifiSession {
             lock.notifyAll();
         }
         unregister(old);
+        if (old != null) Diagnostics.event("WIFI", keepForeground ? "IDLE_RELEASE" : "STOP", -1);
     }
 
     private void unregister(ConnectivityManager.NetworkCallback old) {
@@ -77,6 +79,7 @@ public final class WifiSession {
     private void beginLocked() throws IOException {
         if (manager == null) throw new IOException("Network service unavailable.");
         startedAt = SystemClock.elapsedRealtime();
+        Diagnostics.event("WIFI", "REQUEST", -1);
         lastAcquisitionMs = -1;
         unavailable = false;
         ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
@@ -86,6 +89,7 @@ public final class WifiSession {
                     network = available;
                     unavailable = false;
                     lastAcquisitionMs = SystemClock.elapsedRealtime() - startedAt;
+                    Diagnostics.event("WIFI", "AVAILABLE", lastAcquisitionMs);
                     lock.notifyAll();
                 }
             }
@@ -94,6 +98,7 @@ public final class WifiSession {
                 synchronized (lock) {
                     if (request != this || !lost.equals(network)) return;
                     network = null;
+                    Diagnostics.event("WIFI", "LOST", -1);
                     startedAt = SystemClock.elapsedRealtime();
                     lastAcquisitionMs = -1;
                     lock.notifyAll();
@@ -103,6 +108,7 @@ public final class WifiSession {
             @Override public void onUnavailable() {
                 synchronized (lock) {
                     if (request != this) return;
+                    Diagnostics.event("WIFI", "UNAVAILABLE", SystemClock.elapsedRealtime() - startedAt);
                     unavailable = true;
                     network = null;
                     lock.notifyAll();

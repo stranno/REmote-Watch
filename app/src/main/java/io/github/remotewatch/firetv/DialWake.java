@@ -1,6 +1,7 @@
 package io.github.remotewatch.firetv;
 
 import android.net.Network;
+import io.github.remotewatch.core.Diagnostics;
 import android.os.SystemClock;
 import io.github.remotewatch.core.Protocol;
 import java.io.IOException;
@@ -72,25 +73,36 @@ final class DialWake {
         long now = SystemClock.elapsedRealtime();
         if (!forceWake && network.equals(lastNetwork) && ip.equals(lastIp)
                 && now - lastReady < FRESH_MS) return;
+        long started = Diagnostics.now();
         if (!forceWake && probe(network, ip, PROBE_MS)) {
+            Diagnostics.event("TCP_8080", "READY", Diagnostics.now() - started);
             noteSuccess(network, ip);
             return;
         }
 
         // Reproduces the PC diagnostic: DIAL POST -> wait for TCP 8080.
         lastNetwork = null;
-        activate(network, ip);
+        long activation = Diagnostics.now();
+        try {
+            activate(network, ip);
+            Diagnostics.event("DIAL_8009", "ACCEPTED", Diagnostics.now() - activation);
+        } catch (IOException error) {
+            Diagnostics.failure("DIAL_8009", error, activation);
+            throw error;
+        }
         long deadline = SystemClock.elapsedRealtime() + WAIT_MS;
         while (true) {
             long remaining = deadline - SystemClock.elapsedRealtime();
             if (remaining <= 0) break;
             if (probe(network, ip, (int) Math.min(PROBE_MS, remaining))) {
+                Diagnostics.event("TCP_8080", "READY_AFTER_DIAL", Diagnostics.now() - started);
                 noteSuccess(network, ip);
                 return;
             }
             remaining = deadline - SystemClock.elapsedRealtime();
             if (remaining > 0) Thread.sleep(Math.min(350L, remaining));
         }
+        Diagnostics.event("TCP_8080", "TIMEOUT", Diagnostics.now() - started);
         throw new IOException("DIAL accepted, but TV port 8080 did not open.");
     }
 

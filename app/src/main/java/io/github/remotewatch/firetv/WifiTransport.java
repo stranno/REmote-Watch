@@ -1,6 +1,7 @@
 package io.github.remotewatch.firetv;
 
 import android.net.Network;
+import io.github.remotewatch.core.Diagnostics;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -102,7 +103,14 @@ final class WifiTransport {
             SSLContext context = tls(trust(null, captured));
             try (SSLSocket probe = (SSLSocket) context.getSocketFactory().createSocket(base, ip, 8080, true)) {
                 probe.setSoTimeout(TIMEOUT);
-                probe.startHandshake();
+                long started = Diagnostics.now();
+                try {
+                    probe.startHandshake();
+                    Diagnostics.event("TLS_INSPECT", "OK", Diagnostics.now() - started);
+                } catch (Exception error) {
+                    Diagnostics.failure("TLS_INSPECT", error, started);
+                    throw error;
+                }
                 if (captured[0] == null) throw new IOException("No certificate received.");
                 return fingerprint(captured[0]);
             }
@@ -114,11 +122,14 @@ final class WifiTransport {
             throw new IOException("Invalid device or certificate pin.");
         Network network = session.acquire();
         dial.ensureReady(network, ip);
+        long started = Diagnostics.now();
         try {
             String result = requestReady(network, ip, pin, method, path, token, body);
             dial.noteSuccess(network, ip);
+            Diagnostics.event("HTTPS", "OK", Diagnostics.now() - started);
             return result;
         } catch (Exception error) {
+            Diagnostics.failure("HTTPS", error, started);
             dial.noteFailure(error);
             throw error;
         }
