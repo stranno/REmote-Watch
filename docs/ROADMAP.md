@@ -216,3 +216,21 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
   ENCRYPTED_SEEN. If a link is established but encryption cannot be confirmed,
   the input remains blocked; this is intentional.
 - Watch update only; existing 0.1.1.7 TV probe and signing configuration unchanged.
+
+## Automatic refresh of an existing BLE link (0.1.1.9)
+- In 0.1.1.8 on TCL, after swiping REmote Watch from Recents, the reopened
+  server attached an existing ACL with REMEMBERED=true and CCC_RESTORED=true
+  but ENCRYPTED_SEEN=false. The initial pairing had received LE_ENCRYPTION=true.
+- User confirmed manual Disconnect host -> Reconnect BLE restored control without
+  another pairing. Automate this sequence for the remembered host only, after
+  2.5 seconds for an existing link or 6.5 seconds for another link lacking
+  encryption evidence. Make at most one automatic refresh per foreground entry.
+- Cancel only our selected host's connection; retain bond, approval and CCC.
+  Prefer reconnect after a disconnect callback, with a bounded fallback.
+  Continue to require evidence of encryption before sending reports.
+- Stop pending recovery on leaving the screen, disconnecting, or forgetting
+  approval. Manual Reconnect BLE also retries a selected trusted stale link.
+- Verify after upgrading: leave the TV paired, start BLE, close through Recents,
+  reopen and enter BLE. Look for SECURITY_REFRESH_BEGIN, SECURITY_REFRESH_RECONNECT,
+  LE_ENCRYPTION=true/ENCRYPTED_GATT_TRAFFIC and BLE_REPORT PRESS_OK, without user
+  intervention. If unavailable, keep the input blocked; no infinite recovery loop.
