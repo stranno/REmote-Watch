@@ -88,7 +88,6 @@ public final class MainActivity extends Activity {
     private boolean activityStarted, interactive;
     private volatile long visibilityEpoch;
     private static final int REQUEST_NOTIFICATIONS = 26;
-    private Button ongoingButton;
     private final Set<String> capabilityAttempted = new HashSet<>();
     private final BroadcastReceiver screenState = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -116,7 +115,6 @@ public final class MainActivity extends Activity {
 
     private void screen(String title) {
         buttons.clear();
-        ongoingButton = null;
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
@@ -216,23 +214,49 @@ public final class MainActivity extends Activity {
         heading.setOnClickListener(v -> { if (!busy) chooseDevice(); });
         addStatus(device.typeLabel() + " · " + device.ip());
         addControls();
-        fullButton(RemoteOngoing.enabled(this) ? "Stop ongoing activity" : "Keep remote on watch", this::toggleOngoing);
-        ongoingButton = buttons.get(buttons.size() - 1);
-        fullButton("Switch device", this::chooseDevice);
-        fullButton("Check connection", this::checkConnection);
-        fullButton("Add device", this::addDevice);
-        fullButton("Rename device", this::renameDevice);
-        fullButton("Change IP", () -> askIp(device.kind(), device.name(), true));
-        fullButton("Re-pair this TV", () -> pairAtIp(device.kind(), device.ip(), device.name()));
-        fullButton("Forget device", () -> {
-            DeviceStore.Device selected = device;
-            new AlertDialog.Builder(this).setTitle("Forget " + selected.name() + "?")
-                    .setMessage("Remove only this watch's saved pairing. Other devices are kept.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Forget", (dialog, which) -> run("Forgetting device…",
-                            () -> store.forget(selected.id()), state -> applyRegistry(state, false))).show();
-        });
-        fullButton("DBG", this::showDebug);
+    }
+
+    /** Settings are separate from the remote; opening a menu never requests Wi-Fi. */
+    private void showSettings() {
+        if (busy || device == null) return;
+        String ongoing = RemoteOngoing.enabled(this) && notificationsAllowed()
+                ? "Stop ongoing activity" : "Keep remote on watch";
+        new AlertDialog.Builder(this).setTitle("Settings")
+                .setItems(new String[]{"Check connection", "Manage device", ongoing, "DBG"}, (dialog, i) -> {
+                    if (busy || device == null) return;
+                    switch (i) {
+                        case 0 -> checkConnection();
+                        case 1 -> showDeviceSettings();
+                        case 2 -> toggleOngoing();
+                        case 3 -> showDebug();
+                    }
+                })
+                .setNegativeButton("Close", null).show();
+    }
+
+    private void showDeviceSettings() {
+        if (busy || device == null) return;
+        DeviceStore.Device selected = device;
+        new AlertDialog.Builder(this).setTitle(selected.name())
+                .setItems(new String[]{"Rename device", "Change IP", "Re-pair this TV", "Forget device"},
+                        (dialog, i) -> {
+                            if (busy || device != selected) return;
+                            switch (i) {
+                                case 0 -> renameDevice();
+                                case 1 -> askIp(selected.kind(), selected.name(), true);
+                                case 2 -> pairAtIp(selected.kind(), selected.ip(), selected.name());
+                                case 3 -> confirmForgetDevice(selected);
+                            }
+                        })
+                .setNegativeButton("Back", (dialog, which) -> showSettings()).show();
+    }
+
+    private void confirmForgetDevice(DeviceStore.Device selected) {
+        new AlertDialog.Builder(this).setTitle("Forget " + selected.name() + "?")
+                .setMessage("Remove only this watch's saved pairing. Other devices are kept.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Forget", (dialog, which) -> run("Forgetting device…",
+                        () -> store.forget(selected.id()), state -> applyRegistry(state, false))).show();
     }
 
     private void chooseDevice() {
@@ -322,9 +346,14 @@ public final class MainActivity extends Activity {
         LinearLayout bottom = row();
         key(bottom, "↶", "Back", RemoteKey.BACK, false);
         key(bottom, "⌂", "Home", RemoteKey.HOME, false);
-        key(bottom, "☰", "Options", RemoteKey.MENU, false);
-        if (keys.contains(RemoteKey.PLAY_PAUSE))
-            key(row(), "⏯", "Play or pause", RemoteKey.PLAY_PAUSE, false);
+        key(bottom, "☰", "TV options", RemoteKey.MENU, false);
+        LinearLayout media = row();
+        key(media, "⏯", "Play or pause", RemoteKey.PLAY_PAUSE, false);
+        Button settings = button("⚙", "REmote Watch settings", false, this::showSettings);
+        settings.setTextSize(21);
+        LinearLayout.LayoutParams settingsLayout = new LinearLayout.LayoutParams(dp(46), dp(46));
+        settingsLayout.setMargins(dp(2), dp(2), dp(2), dp(2));
+        media.addView(settings, settingsLayout);
         if (keys.contains(RemoteKey.VOLUME_UP)) {
             LinearLayout volume = row();
             key(volume, "−", "Volume down", RemoteKey.VOLUME_DOWN, false);
@@ -800,9 +829,6 @@ public final class MainActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().putBoolean("ongoing_permission_asked", true).apply();
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
         }
-        if (ongoingButton != null)
-            ongoingButton.setText(RemoteOngoing.enabled(this) && notificationsAllowed()
-                    ? "Stop ongoing activity" : "Keep remote on watch");
     }
 
     private void toggleOngoing() {
@@ -813,6 +839,8 @@ public final class MainActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().remove("ongoing_permission_asked").apply();
         }
         refreshOngoing(true);
+        if (!RemoteOngoing.enabled(this)) setStatus("Ongoing activity stopped");
+        else if (notificationsAllowed()) setStatus("Ongoing activity enabled");
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {

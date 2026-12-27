@@ -176,3 +176,15 @@ Amazon Fire TV Stick (including older Fire OS), TCL Google TV, and Relay.
   return via the Ongoing Activity; compare warm/cold DBG times and watch battery.
 - Retain the same application ID, device registry, per-TV credentials, signing
   key, and Telegram CI. Update in place.
+
+
+## v0.1.3.1 — Compact remote settings
+- Keep the remote screen free of the long management button list; the active
+  TV name opens the device picker (including Add device).
+- Open Settings with the gear beside play/pause. Connection check, selected-TV
+  management, ongoing activity and DBG remain available. Rename, change IP,
+  re-pair and forget are grouped under Manage device; forget still asks for
+  confirmation.
+- Preserve the existing D-pad, remote keys, optional volume, saved credentials,
+  foreground network policy and persistent APK signing. Menus are local and
+  do not initiate network work until an explicit connection action is chosen.

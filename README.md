@@ -2,11 +2,13 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.3** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.3.1** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
-on-screen code. Select the screen heading or **Switch device** to change TVs.
+on-screen code. Tap the active device name to switch TVs or add a new device.
 Basic navigation and play/pause are supported; additional volume controls appear
-when advertised by a TV. Use **Check connection** to refresh capabilities.
+when advertised by a TV. Use the gear beside play/pause to open **Settings**.
+**Check connection** refreshes capabilities; **Manage device** contains rename,
+IP, re-pair and forget. Ongoing activity and DBG are also in Settings.
 No phone companion, developer settings on the TV, ADB control, or cloud.
 
 A selected TV is remembered, but selecting it does not open a connection.
