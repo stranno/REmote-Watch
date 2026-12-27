@@ -33,6 +33,42 @@ public final class RemoteUiLogicTest {
         queue.clear();
         assertEquals(0, queue.take());
     }
+    @Test public void gesturesOnlyRecognizeThreeInteriorDirections() {
+        assertEquals(CardSwipe.Direction.RIGHT, CardSwipe.direction(50, 0, 36));
+        assertEquals(CardSwipe.Direction.UP, CardSwipe.direction(0, -50, 36));
+        assertEquals(CardSwipe.Direction.DOWN, CardSwipe.direction(0, 50, 36));
+        assertNull(CardSwipe.direction(-50, 0, 36));
+        assertNull(CardSwipe.direction(-400, 5, 36));
+        assertNull(CardSwipe.direction(35, 0, 36));
+        assertNull(CardSwipe.direction(50, 50, 36));
+        assertTrue(CardSwipe.deliberate(-50, 0, 36));
+        assertTrue(CardSwipe.interior(100, 100, 200, 200, 24, true));
+        assertFalse("screen edge", CardSwipe.interior(5, 100, 200, 200, 24, true));
+        assertFalse("round rim", CardSwipe.interior(25, 25, 200, 200, 24, true));
+        assertTrue(CardSwipe.interior(25, 25, 200, 200, 24, false));
+    }
+    @Test public void gesturesKeepDefaultsAndPermitIndependentRemapping() {
+        assertEquals(CardSwipe.Binding.RIGHT, CardSwipe.binding(true, CardSwipe.Direction.RIGHT));
+        assertEquals(CardSwipe.Binding.UP, CardSwipe.binding(true, CardSwipe.Direction.UP));
+        assertEquals(CardSwipe.Binding.DOWN, CardSwipe.binding(true, CardSwipe.Direction.DOWN));
+        assertEquals(CardSwipe.Binding.CARD_RIGHT, CardSwipe.binding(false, CardSwipe.Direction.RIGHT));
+        assertNull(CardSwipe.binding(false, CardSwipe.Direction.UP));
+        assertNull(CardSwipe.binding(false, CardSwipe.Direction.DOWN));
+        assertNull(CardSwipe.binding(true, null));
+        assertEquals(CardSwipe.Destination.MEDIA, CardSwipe.Binding.RIGHT.target(null));
+        assertEquals(CardSwipe.Destination.SETTINGS, CardSwipe.Binding.UP.target(null));
+        assertEquals(CardSwipe.Destination.DEVICES, CardSwipe.Binding.DOWN.target(null));
+        assertEquals(CardSwipe.Destination.REMOTE, CardSwipe.Binding.CARD_RIGHT.target(null));
+        assertEquals(CardSwipe.Destination.MEDIA, CardSwipe.Binding.RIGHT.target("unknown"));
+        for (CardSwipe.Binding binding : CardSwipe.Binding.values()) {
+            for (CardSwipe.Destination destination : CardSwipe.Destination.values()) {
+                assertEquals(destination, binding.effectiveTarget(true, destination.name()));
+                assertEquals(CardSwipe.Destination.DISABLED, binding.effectiveTarget(false, destination.name()));
+            }
+        }
+        assertEquals(4, java.util.Arrays.stream(CardSwipe.Binding.values())
+                .map(CardSwipe.Binding::preferenceKey).distinct().count());
+    }
     @Test public void validateAndMapExplicitAppTargets() {
         assertTrue(AppShortcut.packageId("relay.app"));
         assertTrue(AppShortcut.packageId("org.xbmc.kodi"));

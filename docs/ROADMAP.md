@@ -239,3 +239,17 @@ Amazon Fire TV Stick (including older Fire OS), TCL Google TV, and Relay.
   remain native; try a publisher link first, then an existing Relay package
   pin on TCL with Projectivy. Firmware compatibility not assumed.
 - Keep signing key, saved devices, pins, pairing and network policy unchanged.
+
+
+## v0.1.4.2 — Customizable three-way gestures
+- Real Watch7 testing clarified that only right-to-left conflicts with native
+  Back. Restore rightward, upward and downward interior swipes on Remote.
+- Preserve the local Cards sector and secondary-page title taps. Restore a
+  rightward swipe to Remote on secondary pages with its own assignment;
+  leave vertical scrolling and right-to-left untouched.
+- Settings > Gestures: persistent global enable and independent destinations
+  (any card or Disabled). Defaults match the working v0.1.4 gestures.
+  No system gesture exclusion, Bluetooth, new network activity or signing changes.
+- Hardware acceptance: test a swipe in each direction and from the edge,
+  remap an enabled swipe to Apps, disable one, disable all, restart and verify
+  settings persist; verify vertical list scrolling and rotary volume.

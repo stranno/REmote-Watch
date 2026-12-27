@@ -28,9 +28,11 @@ import android.view.MotionEvent;
 import android.widget.FrameLayout;
 import android.text.TextUtils;
 import io.github.remotewatch.core.AppShortcut;
+import io.github.remotewatch.core.CardSwipe;
 import io.github.remotewatch.core.RotarySteps;
 import io.github.remotewatch.firetv.ShortcutStore;
 import io.github.remotewatch.ui.RemoteDial;
+import io.github.remotewatch.ui.CardHost;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -70,7 +72,7 @@ public final class MainActivity extends Activity {
     private TextView status;
     private String statusMessage = "Ready";
     private RemoteDial dial;
-    private enum Page { SETUP, REMOTE, CARDS, MEDIA, APPS, DEVICES, SETTINGS }
+    private enum Page { SETUP, REMOTE, CARDS, MEDIA, APPS, DEVICES, SETTINGS, GESTURES }
     private Page page = Page.SETUP;
     private ShortcutStore shortcuts;
     private final RotarySteps rotary = new RotarySteps();
@@ -145,8 +147,15 @@ public final class MainActivity extends Activity {
         if (page == Page.CARDS) content.setPadding(dp(24), dp(12), dp(24), dp(10));
         else content.setPadding(dp(18), dp(20), dp(18), dp(24));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        // Do not compete with Wear OS swipe-to-dismiss: all page changes are taps.
-        setContentView(scroll);
+        // On list pages, only the separately configurable rightward swipe is
+        // recognized. Vertical scrolling and native leftward Back stay untouched.
+        if (page == Page.SETUP) setContentView(scroll);
+        else {
+            CardHost host = cardHost(false);
+            host.setBackgroundColor(BG);
+            host.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+            setContentView(host);
+        }
         TextView heading = label(title, 14, ACCENT);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         content.addView(heading, new LinearLayout.LayoutParams(-1, -2));
@@ -252,7 +261,7 @@ public final class MainActivity extends Activity {
         page = Page.REMOTE;
         buttons.clear();
         content = null;
-        FrameLayout host = new FrameLayout(this);
+        CardHost host = cardHost(true);
         host.setBackgroundColor(BG);
         dial = new RemoteDial(this, keys, this::send, this::showCards);
         dial.setEnabled(!busy);
@@ -286,12 +295,45 @@ public final class MainActivity extends Activity {
         dial.requestFocus();
     }
 
+    private boolean gesturesEnabled() {
+        return getPreferences(MODE_PRIVATE).getBoolean("gestures_enabled", true);
+    }
+
+    private CardSwipe.Destination gestureTarget(CardSwipe.Binding binding, boolean effective) {
+        if (binding == null) return CardSwipe.Destination.DISABLED;
+        String saved = getPreferences(MODE_PRIVATE).getString(binding.preferenceKey(), null);
+        return effective ? binding.effectiveTarget(gesturesEnabled(), saved) : binding.target(saved);
+    }
+
+    private CardHost cardHost(boolean remote) {
+        final Page origin = page;
+        return new CardHost(this, direction -> page == origin && !busy && device != null &&
+                activityStarted && interactive &&
+                gestureTarget(CardSwipe.binding(remote, direction), true) != CardSwipe.Destination.DISABLED,
+                direction -> openGestureCard(gestureTarget(CardSwipe.binding(remote, direction), true)));
+    }
+
+    private void openGestureCard(CardSwipe.Destination target) {
+        if (busy || device == null || !activityStarted || !interactive) return;
+        // Switching local cards does not request Wi-Fi or send a TV key.
+        rotary.clear();
+        switch (target) {
+            case REMOTE -> { if (page != Page.REMOTE) showRemote(); }
+            case MEDIA -> { if (page != Page.MEDIA) showMediaCard(); }
+            case APPS -> { if (page != Page.APPS) showAppsCard(); }
+            case DEVICES -> { if (page != Page.DEVICES) showDevicesCard(); }
+            case SETTINGS -> { if (page != Page.SETTINGS) showSettings(); }
+            case CARDS -> { if (page != Page.CARDS) showCards(); }
+            case DISABLED -> {}
+        }
+    }
+
     private void showLastStatus() {
         new AlertDialog.Builder(this).setTitle("Status").setMessage(statusMessage)
                 .setPositiveButton("Close", null).show();
     }
 
-    /** The prominent grid sector replaces unreliable in-app swipe gestures. */
+    /** The prominent grid sector remains available even with every gesture disabled. */
     private void showCards() {
         if (busy || device == null) return;
         rotary.clear();
@@ -366,7 +408,46 @@ public final class MainActivity extends Activity {
             rotary.clear();
             showSettings();
         });
+        fullButton("Gestures", this::showGestureSettings);
         fullButton("DBG", this::showDebug);
+    }
+
+    private void showGestureSettings() {
+        if (busy || device == null) return;
+        rotary.clear();
+        page = Page.GESTURES;
+        screen("‹ Gestures");
+        boolean enabled = gesturesEnabled();
+        fullButton(enabled ? "Gestures · On" : "Gestures · Off", () -> {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("gestures_enabled", !enabled).apply();
+            showGestureSettings();
+        });
+        content.addView(label("On the remote", 12, MUTED));
+        gestureButton(CardSwipe.Binding.RIGHT);
+        gestureButton(CardSwipe.Binding.UP);
+        gestureButton(CardSwipe.Binding.DOWN);
+        content.addView(label("On other cards", 12, MUTED));
+        gestureButton(CardSwipe.Binding.CARD_RIGHT);
+        content.addView(label("← is reserved for Wear OS. Lists keep vertical scrolling.", 11, MUTED));
+        fullButton("Back to settings", this::showSettings);
+    }
+
+    private void gestureButton(CardSwipe.Binding binding) {
+        CardSwipe.Destination selected = gestureTarget(binding, false);
+        fullButton(binding.symbol + "  " + selected.label, () -> chooseGestureTarget(binding, selected));
+    }
+
+    private void chooseGestureTarget(CardSwipe.Binding binding, CardSwipe.Destination selected) {
+        CardSwipe.Destination[] targets = CardSwipe.Destination.values();
+        String[] labels = new String[targets.length];
+        for (int i = 0; i < targets.length; i++) labels[i] = targets[i].label;
+        new AlertDialog.Builder(this).setTitle(binding.symbol + " Swipe")
+                .setSingleChoiceItems(labels, selected.ordinal(), (dialog, index) -> {
+                    getPreferences(MODE_PRIVATE).edit()
+                            .putString(binding.preferenceKey(), targets[index].name()).apply();
+                    dialog.dismiss();
+                    showGestureSettings();
+                }).setNegativeButton("Cancel", null).show();
     }
 
     private void showAppsCard() {

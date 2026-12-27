@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.4.1** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.4.2** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
@@ -10,7 +10,12 @@ directions, Back, Home, Cards and play/pause, plus OK in the centre.
 Tap the Cards (▦) sector to reach Media, Apps, My devices and Settings.
 The TV options key remains in Media. Return by tapping a page's heading.
 The device name opens My devices; the status strip opens Last status.
-Navigation no longer relies on swipes or competes with Wear OS system gestures.
+Optional interior swipes on the remote: left-to-right for Media, up for
+Settings and down for My TVs. Right-to-left is never captured by REmote.
+On secondary pages, a rightward swipe returns to Remote by default; vertical
+swipes scroll lists. Settings > Gestures lets you turn all gestures off or
+assign each supported swipe to any card (or Disabled). The tap selector
+remains available regardless of gesture settings.
 These are in-app pages, not system-installed Wear Tiles.
 
 Rotate the bezel/crown on Remote or Media to adjust TV volume when advertised.
