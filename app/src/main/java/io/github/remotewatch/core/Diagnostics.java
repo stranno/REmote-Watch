@@ -13,7 +13,7 @@ public final class Diagnostics {
     private static final int EVENT_LIMIT = 240;
     private static final int SAMPLE_LIMIT = 80;
     private static final ArrayDeque<String> events = new ArrayDeque<>();
-    private static final Stats wifi = new Stats(), hid = new Stats(), google = new Stats();
+    private static final Stats wifi = new Stats(), google = new Stats();
     private static boolean enabled = true;
 
     private Diagnostics() {}
@@ -23,7 +23,6 @@ public final class Diagnostics {
         if (!value) {
             events.clear();
             wifi.clear();
-            hid.clear();
             google.clear();
         }
     }
@@ -40,14 +39,14 @@ public final class Diagnostics {
     public static void failure(String stage, Exception error, long start) {
         event(stage, error.getClass().getSimpleName(), now() - start);
     }
-    public static synchronized void command(boolean bluetooth, boolean googleTv, RemoteKey key, boolean ok, long elapsed) {
+    public static synchronized void command(boolean googleTv, RemoteKey key, boolean ok, long elapsed) {
         if (!enabled) return;
-        Stats s = bluetooth ? hid : googleTv ? google : wifi;
+        Stats s = googleTv ? google : wifi;
         if (ok) {
             if (s.times.size() == SAMPLE_LIMIT) s.times.removeFirst();
             s.times.addLast(elapsed);
         } else s.failures++;
-        event((bluetooth ? "HID" : googleTv ? "GTV" : "WIFI") + " " + key.name(), ok ? "OK" : "FAIL", elapsed);
+        event((googleTv ? "GTV" : "WIFI") + " " + key.name(), ok ? "OK" : "FAIL", elapsed);
     }
     private static final class Stats {
         final ArrayDeque<Long> times = new ArrayDeque<>();
@@ -70,10 +69,10 @@ public final class Diagnostics {
         Debug.MemoryInfo mem = new Debug.MemoryInfo();
         Debug.getMemoryInfo(mem);
         StringBuilder out = new StringBuilder(String.format(Locale.ROOT,
-                "PSS %.1f MiB\nJava heap %.1f MiB used\n\nFire TV (HTTP completed)\n%s\n\nGoogle TV (socket write)\n%s\n\nBluetooth (local report accepted)\n%s\n\nRecent events (watch uptime ms)\n",
+                "PSS %.1f MiB\nJava heap %.1f MiB used\n\nFire TV (HTTP completed)\n%s\n\nGoogle TV (socket write)\n%s\n\nRecent events (watch uptime ms)\n",
                 mem.getTotalPss() / 1024.0,
                 (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1048576.0,
-                wifi.summary(), google.summary(), hid.summary()));
+                wifi.summary(), google.summary()));
         for (String line : events) out.append(line).append('\n');
         return out.toString();
     }

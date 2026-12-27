@@ -2,16 +2,14 @@ package io.github.remotewatch;
 
 import android.app.Activity;
 import android.Manifest;
-import android.bluetooth.BluetoothAdapter;
-import android.bluetooth.BluetoothDevice;
 import android.content.Intent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.os.PowerManager;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import io.github.remotewatch.bluetooth.HidBackend;
-import io.github.remotewatch.bluetooth.BleHidBackend;
-import io.github.remotewatch.bluetooth.BluetoothHostDiscovery;
 import io.github.remotewatch.core.Diagnostics;
-import io.github.remotewatch.core.HidReports;
 import io.github.remotewatch.firetv.FireTvDiscovery;
 import java.util.List;
 import android.app.AlertDialog;
@@ -45,6 +43,7 @@ import io.github.remotewatch.googletv.GoogleTvPairing;
 import io.github.remotewatch.googletv.GoogleTvDiscovery;
 import java.util.ArrayList;
 import java.util.Set;
+import java.util.HashSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -64,12 +63,12 @@ public final class MainActivity extends Activity {
     private DeviceStore store;
     private WifiSession wifi;
     private final Handler idleHandler = new Handler(Looper.getMainLooper());
-    private static final long WIFI_IDLE_MS = 45_000L;
+    private static final long WIFI_IDLE_MS = 15_000L;
     private static final long DEBUG_WIFI_MS = 10 * 60_000L;
     private boolean debugWifi;
     private long debugWifiUntil;
     private final Runnable wifiIdleRelease = () -> {
-        if (!busy && !debugWifi && wifi != null && this.pendingGooglePair == null) {
+        if (this.activityStarted && this.interactive && !busy && !debugWifi && wifi != null && this.pendingGooglePair == null) {
             closeGoogleRemote();
             wifi.releaseIdle();
         }
@@ -81,44 +80,33 @@ public final class MainActivity extends Activity {
         }
     };
     private RemoteBackend backend;
-    private HidBackend hid;
-    private BleHidBackend ble;
-    private static final long BLE_WAKE_WINDOW_MS = 60_000L;
-    private boolean bleWaitingEpisode, bleWakePinned;
-    private final Runnable bleWakeExpiry = () -> {
-        if (bleWakePinned) {
-            bleWakePinned = false;
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            Diagnostics.event("BLE_WAKE", "WINDOW_EXPIRED", -1);
-        }
-    };
-    private HidReports.Mode hidMode = HidReports.Mode.STANDARD;
-    private static final int BT_CONNECT = 21, BT_ADVERTISE = 22, BT_VISIBLE_RESULT = 23, BT_SCAN = 24, BT_BLE = 25;
-    private BluetoothHostDiscovery hostDiscovery;
-    private static final int BT_VISIBLE_SECONDS = 120;
-    private boolean discoverablePending, visibilityPermissionAsked;
-    private final Runnable finishPairingWindow = () -> {
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        Diagnostics.event("HID_PAIR_WINDOW", "ENDED", -1);
-    };
     private DeviceStore.Device device;
     private DeviceStore.State registry = new DeviceStore.State(java.util.Collections.emptyList(), null);
     private GoogleTvPairing pendingGooglePair;
     private AlertDialog googlePairDialog;
     private final Runnable googlePairExpiry = () -> cancelGooglePair("Pairing expired. Request a new code.");
-    private boolean activityStarted;
+    private boolean activityStarted, interactive;
+    private volatile long visibilityEpoch;
+    private static final int REQUEST_NOTIFICATIONS = 26;
+    private Button ongoingButton;
+    private final Set<String> capabilityAttempted = new HashSet<>();
+    private final BroadcastReceiver screenState = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) updateInteractive(false);
+            else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) updateInteractive(isScreenInteractive());
+        }
+    };
     private Set<RemoteKey> keys = FireTvBackend.basicKeys();
 
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
         Diagnostics.enable(getPreferences(MODE_PRIVATE).getBoolean("dbg", true));
-        hidMode = HidReports.Mode.fromPreference(getPreferences(MODE_PRIVATE).getString("hid_mode", "STANDARD"));
         Diagnostics.event("APP", "START", -1);
         store = new DeviceStore(getApplicationContext());
         wifi = new WifiSession(getApplicationContext());
         showSetup();
         run("Loading pairing…", store::load, saved -> {
-            applyRegistry(saved, true);
+            applyRegistry(saved, false);
         });
     }
 
@@ -128,6 +116,7 @@ public final class MainActivity extends Activity {
 
     private void screen(String title) {
         buttons.clear();
+        ongoingButton = null;
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
@@ -203,12 +192,8 @@ public final class MainActivity extends Activity {
         return row;
     }
 
-    private boolean bluetoothBackend(RemoteBackend target) {
-        return target instanceof HidBackend || target instanceof BleHidBackend;
-    }
-
     private void key(LinearLayout row, String text, String description, RemoteKey action, boolean primary) {
-        if (bluetoothBackend(backend) && !keys.contains(action)) return;
+        if (!keys.contains(action)) return;
         Button b = button(text, description, primary, () -> send(action));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(46), dp(46));
         lp.setMargins(dp(2), dp(2), dp(2), dp(2));
@@ -220,19 +205,19 @@ public final class MainActivity extends Activity {
         addStatus("Choose a device or pair a TV.");
         fullButton("My devices (" + registry.devices().size() + ")", this::chooseDevice);
         fullButton("Add device", this::addDevice);
-        fullButton("Bluetooth HID (experimental)", this::enterHid);
-        fullButton("Bluetooth LE (experimental)", this::enterBle);
         fullButton("DBG", this::showDebug);
     }
 
     private void showRemote() {
-        if (device == null || backend == null || bluetoothBackend(backend)) { showSetup(); return; }
+        if (device == null || backend == null) { showSetup(); return; }
         screen(device.name() + " ▾");
         View heading = content.getChildAt(0);
         heading.setContentDescription(device.name() + " · Switch device");
         heading.setOnClickListener(v -> { if (!busy) chooseDevice(); });
         addStatus(device.typeLabel() + " · " + device.ip());
         addControls();
+        fullButton(RemoteOngoing.enabled(this) ? "Stop ongoing activity" : "Keep remote on watch", this::toggleOngoing);
+        ongoingButton = buttons.get(buttons.size() - 1);
         fullButton("Switch device", this::chooseDevice);
         fullButton("Check connection", this::checkConnection);
         fullButton("Add device", this::addDevice);
@@ -245,13 +230,8 @@ public final class MainActivity extends Activity {
                     .setMessage("Remove only this watch's saved pairing. Other devices are kept.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Forget", (dialog, which) -> run("Forgetting device…",
-                            () -> store.forget(selected.id()), state -> applyRegistry(state, true))).show();
+                            () -> store.forget(selected.id()), state -> applyRegistry(state, false))).show();
         });
-        fullButton("Experimental Bluetooth", () -> new AlertDialog.Builder(this)
-                .setTitle("Experimental")
-                .setItems(new String[]{"Classic HID", "BLE HID"}, (d, i) -> {
-                    if (i == 0) enterHid(); else enterBle();
-                }).setNegativeButton("Cancel", null).show());
         fullButton("DBG", this::showDebug);
     }
 
@@ -271,7 +251,7 @@ public final class MainActivity extends Activity {
     }
 
     private void selectDevice(DeviceStore.Device selected) {
-        run("Selecting device…", () -> store.select(selected.id()), state -> applyRegistry(state, true));
+        run("Selecting device…", () -> store.select(selected.id()), state -> applyRegistry(state, false));
     }
 
     private void addDevice() {
@@ -295,7 +275,7 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Device name").setView(name)
                 .setNegativeButton("Cancel", null).setPositiveButton("Save", (d, w) -> {
                     DeviceStore.Device renamed = selected.withName(name.getText().toString());
-                    run("Saving name…", () -> store.update(renamed), state -> applyRegistry(state, true));
+                    run("Saving name…", () -> store.update(renamed), state -> applyRegistry(state, false));
                 }).show();
     }
 
@@ -304,18 +284,32 @@ public final class MainActivity extends Activity {
     }
 
     private void applyRegistry(DeviceStore.State state, boolean check) {
+        for (DeviceStore.Device previous : registry.devices()) {
+            if (state.devices().stream().noneMatch(d -> d.id().equals(previous.id()))) {
+                getPreferences(MODE_PRIVATE).edit().remove("volume." + previous.id()).apply();
+                capabilityAttempted.remove(previous.id());
+            }
+        }
         registry = state;
         DeviceStore.Device active = state.active();
+        if (active != null && device != null && active.id().equals(device.id()) && !active.ip().equals(device.ip())) {
+            getPreferences(MODE_PRIVATE).edit().remove("volume." + active.id()).apply();
+            capabilityAttempted.remove(active.id());
+        }
         if (active == null) {
             closeGoogleRemote();
             device = null;
             backend = null;
             keys = FireTvBackend.basicKeys();
+            RemoteOngoing.cancel(this);
             showSetup();
             return;
         }
         activate(active);
-        if (check) checkConnection();
+        // A selected device isn't necessarily connected. Don't wake the radio for a switch.
+        setStatus("Selected · tap a key");
+        if (check) capabilityAttempted.remove(active.id());
+        refreshOngoing(true);
     }
 
     private void addControls() {
@@ -329,7 +323,7 @@ public final class MainActivity extends Activity {
         key(bottom, "↶", "Back", RemoteKey.BACK, false);
         key(bottom, "⌂", "Home", RemoteKey.HOME, false);
         key(bottom, "☰", "Options", RemoteKey.MENU, false);
-        if (!bluetoothBackend(backend) || keys.contains(RemoteKey.PLAY_PAUSE))
+        if (keys.contains(RemoteKey.PLAY_PAUSE))
             key(row(), "⏯", "Play or pause", RemoteKey.PLAY_PAUSE, false);
         if (keys.contains(RemoteKey.VOLUME_UP)) {
             LinearLayout volume = row();
@@ -354,13 +348,12 @@ public final class MainActivity extends Activity {
         if (keep) {
             debugWifiUntil = Diagnostics.now() + DEBUG_WIFI_MS;
             Diagnostics.event("WIFI_DEBUG", "ENABLED_10_MIN", -1);
-            requestDebugWifi();
+            if (activityStarted && interactive) requestDebugWifi();
             idleHandler.postDelayed(debugWifiExpiry, DEBUG_WIFI_MS);
         } else {
             debugWifiUntil = 0;
             Diagnostics.event("WIFI_DEBUG", "DISABLED", -1);
-            if (!busy && bluetoothBackend(backend)) wifi.releaseIdle();
-            else scheduleIdleRelease();
+            scheduleIdleRelease();
         }
     }
 
@@ -440,439 +433,11 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private boolean hasPermission(String permission) {
-        return Build.VERSION.SDK_INT < 31 || checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
-    }
-
-    private void enterHid() {
-        if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) {
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, BT_CONNECT);
-            return;
-        }
-        cancelHostScan();
-        endPairingWindow();
-        visibilityPermissionAsked = false;
-        if (hid != null) hid.close();
-        endBleWakeWindow();
-        if (ble != null) { ble.close(); ble = null; }
-        closeGoogleRemote();
-        if (!debugWifi) wifi.releaseIdle();
-        hid = new HidBackend(this, hidMode, message -> runOnUiThread(() -> {
-            if (hid != null && backend == hid && !isDestroyed() && !busy) setStatus(message);
-        }));
-        backend = hid;
-        renderHid("Experimental · registering…");
-        hid.open();
-    }
-
-    private void renderHid(String message) {
-        keys = hidMode.capabilities();
-        screen("Bluetooth HID");
-        addStatus(message);
-        fullButton("Profile: " + hidMode.label, this::chooseHidMode);
-        addControls();
-        fullButton("Make discoverable", this::makeDiscoverable);
-        fullButton("Scan Bluetooth hosts", this::scanBluetoothHosts);
-        fullButton("Connect paired host", this::chooseHost);
-        fullButton("Check HID state", () -> {
-            if (hid != null) setStatus(hid.checkState());
-        });
-        fullButton("Disconnect host", () -> {
-            HidBackend target = hid;
-            if (target != null) run("Disconnecting…", () -> { target.disconnect(); return true; },
-                    ignored -> setStatus("Disconnect requested."));
-        });
-        fullButton("Retry HID", this::enterHid);
-        fullButton("Return to Wi-Fi", this::leaveHid);
-        fullButton("DBG", this::showDebug);
-    }
-
-    private void chooseHidMode() {
-        if (busy || hid == null || discoverablePending) return;
-        HidReports.Mode[] modes = HidReports.Mode.values();
-        String[] names = new String[modes.length];
-        for (int i = 0; i < modes.length; i++) names[i] = modes[i].label;
-        new AlertDialog.Builder(this).setTitle("HID profile")
-                .setSingleChoiceItems(names, hidMode.ordinal(), (dialog, index) -> {
-                    dialog.dismiss();
-                    HidReports.Mode next = modes[index];
-                    if (next == hidMode) return;
-                    cancelHostScan();
-                    endPairingWindow();
-                    try {
-                        hid.selectMode(next);
-                        hidMode = next;
-                        getPreferences(MODE_PRIVATE).edit().putString("hid_mode", next.name()).apply();
-                        renderHid(hid.checkState());
-                    } catch (java.io.IOException error) {
-                        setStatus(error.getMessage());
-                    } catch (RuntimeException error) {
-                        Diagnostics.failure("HID_PROFILE", error, Diagnostics.now());
-                        setStatus("Profile switch failed · Retry HID");
-                    }
-                }).setNegativeButton("Cancel", null).show();
-    }
-
-    private void leaveHid() {
-        cancelHostScan();
-        endPairingWindow();
-        if (hid != null) hid.close();
-        hid = null;
-        backend = null;
-        keys = FireTvBackend.basicKeys();
-        if (device != null) {
-            activate(device);
-            checkConnection();
-        } else showSetup();
-    }
-
-    private void enterBle() {
-        if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
-                || !hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)) {
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT,
-                    Manifest.permission.BLUETOOTH_ADVERTISE}, BT_BLE);
-            return;
-        }
-        cancelHostScan();
-        endPairingWindow();
-        if (hid != null) { hid.close(); hid = null; }
-        endBleWakeWindow();
-        if (ble != null) ble.close();
-        closeGoogleRemote();
-        if (!debugWifi) wifi.releaseIdle();
-        ble = new BleHidBackend(this, message -> runOnUiThread(() -> {
-            if (ble != null && backend == ble && !isDestroyed()) {
-                if (!busy) setStatus(message);
-                updateBleWakeWindow();
-            }
-        }));
-        backend = ble;
-        keys = ble.capabilities();
-        screen("Bluetooth LE HID");
-        addStatus("Experimental · gamepad");
-        fullButton("Reconnect BLE", () -> {
-            if (ble != null) { endBleWakeWindow(); ble.reconnectRemembered(); updateBleWakeWindow(); }
-        });
-        fullButton("Choose paired BLE host", this::chooseBleHost);
-        fullButton("Pair another BLE host", () -> {
-            if (ble != null) { endBleWakeWindow(); ble.pairAnother(); updateBleWakeWindow(); }
-        });
-        fullButton("Approve bonded host", this::approveBleHost);
-        fullButton("Recover prior HID subscription", this::recoverBleSubscription);
-        addControls();
-        fullButton("Check BLE state", () -> { if (ble != null) setStatus(ble.checkState()); });
-        fullButton("Disconnect host", () -> { if (ble != null) ble.disconnect(); });
-        fullButton("Retry BLE", this::enterBle);
-        fullButton("Forget selected BLE approval", () -> new AlertDialog.Builder(this)
-                .setTitle("Forget selected BLE host?")
-                .setMessage("Other approved hosts and system pairing are not removed.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Forget", (dialog, which) -> { if (ble != null) ble.forgetApproval(); }).show());
-        fullButton("Return to Wi-Fi", this::leaveBle);
-        fullButton("DBG", this::showDebug);
-        ble.open();
-    }
-
-    private void chooseBleHost() {
-        BleHidBackend target = ble;
-        if (target == null) return;
-        try {
-            List<BluetoothDevice> devices = target.pairedHosts();
-            if (devices.isEmpty()) { setStatus("No paired hosts · pair from TV"); return; }
-            String[] labels = new String[devices.size()];
-            for (int i = 0; i < labels.length; i++) {
-                BluetoothDevice d = devices.get(i);
-                String name = d.getName();
-                String type = d.getType() == BluetoothDevice.DEVICE_TYPE_LE ? "LE"
-                        : d.getType() == BluetoothDevice.DEVICE_TYPE_DUAL ? "Dual"
-                        : d.getType() == BluetoothDevice.DEVICE_TYPE_CLASSIC ? "Classic" : "?";
-                labels[i] = (target.isRemembered(d) ? "Saved · " : "")
-                        + (name == null ? "Bluetooth device" : name) + " · " + type
-                        + " · " + d.getAddress();
-            }
-            new AlertDialog.Builder(this).setTitle("Choose paired BLE host")
-                    .setItems(labels, (dialog, index) -> {
-                        if (ble != target) return;
-                        endBleWakeWindow();
-                        try { target.reconnect(devices.get(index)); updateBleWakeWindow(); }
-                        catch (java.io.IOException error) { setStatus(error.getMessage()); }
-                    }).setNegativeButton("Cancel", null).show();
-        } catch (RuntimeException error) { setStatus("Paired devices unavailable"); }
-    }
-
-    private void recoverBleSubscription() {
-        BleHidBackend target = ble;
-        if (target == null) return;
-        BluetoothDevice candidate = target.candidate();
-        if (!target.canRestorePreviousSubscription(candidate)) {
-            setStatus("No missing subscription history to recover");
-            return;
-        }
-        String name;
-        try { name = candidate.getName(); }
-        catch (RuntimeException error) { name = null; }
-        new AlertDialog.Builder(this).setTitle("Restore prior HID subscription?")
-                .setMessage((name == null ? "Connected Bluetooth device" : name) + " · " + candidate.getAddress()
-                        + "\nOnly confirm if this exact, still-paired device previously worked in REmote Watch."
-                        + "\nRestores the missing enabled subscription from older builds; it never overrides a known disabled CCC.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Restore", (dialog, which) -> {
-                    if (ble != target) return;
-                    try { target.restorePreviousSubscription(candidate); setStatus(target.checkState()); }
-                    catch (java.io.IOException error) { setStatus(error.getMessage()); }
-                }).show();
-    }
-
-    private void approveBleHost() {
-        BleHidBackend target = ble;
-        if (target == null) return;
-        BluetoothDevice candidate = target.candidate();
-        if (candidate == null) { setStatus(target.checkState()); return; }
-        String name;
-        try { name = candidate.getName(); }
-        catch (RuntimeException error) { name = null; }
-        new AlertDialog.Builder(this).setTitle("Approve BLE host?")
-                .setMessage((name == null ? "Connected Bluetooth device" : name)
-                        + "\nOnly approve the television or computer you just paired.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Approve", (dialog, which) -> {
-                    if (ble != target) return;
-                    try { target.approve(candidate); setStatus(target.checkState()); }
-                    catch (java.io.IOException error) { setStatus(error.getMessage()); }
-                }).show();
-    }
-
-    private void updateBleWakeWindow() {
-        if (ble == null || backend != ble || !ble.connectionPending()) {
-            endBleWakeWindow();
-            return;
-        }
-        // Start once per waiting episode. Repeated state notifications must
-        // not extend the window indefinitely.
-        if (bleWaitingEpisode) return;
-        bleWaitingEpisode = true;
-        bleWakePinned = true;
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        idleHandler.postDelayed(bleWakeExpiry, BLE_WAKE_WINDOW_MS);
-        Diagnostics.event("BLE_WAKE", "WINDOW_STARTED SEC=60", -1);
-    }
-
-    private void endBleWakeWindow() {
-        idleHandler.removeCallbacks(bleWakeExpiry);
-        bleWaitingEpisode = false;
-        if (bleWakePinned) {
-            bleWakePinned = false;
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            Diagnostics.event("BLE_WAKE", "WINDOW_ENDED", -1);
-        }
-    }
-
-    private void leaveBle() {
-        endBleWakeWindow();
-        if (ble != null) ble.close();
-        ble = null; backend = null;
-        keys = FireTvBackend.basicKeys();
-        if (device != null) { activate(device); checkConnection(); }
-        else showSetup();
-    }
-
-    private void endPairingWindow() {
-        discoverablePending = false;
-        idleHandler.removeCallbacks(finishPairingWindow);
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    }
-
-    private void pairingWindow(int seconds) {
-        idleHandler.removeCallbacks(finishPairingWindow);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        // Keep only this foreground Activity awake, never a service or wake lock.
-        idleHandler.postDelayed(finishPairingWindow, Math.max(1, Math.min(300, seconds)) * 1000L);
-    }
-
-    private void makeDiscoverable() {
-        if (hid == null || discoverablePending) return;
-        if (!hid.isRegistered()) {
-            setStatus("Wait for HID ready or Retry HID.");
-            return;
-        }
-        if (!hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)
-                || (!hasPermission(Manifest.permission.BLUETOOTH_SCAN) && !visibilityPermissionAsked)) {
-            visibilityPermissionAsked = true;
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_ADVERTISE,
-                    Manifest.permission.BLUETOOTH_SCAN}, BT_ADVERTISE);
-            return;
-        }
-        // The visibility query is optional if the separate scan permission was denied.
-        if (!hasPermission(Manifest.permission.BLUETOOTH_SCAN)) {
-            Diagnostics.event("HID_VISIBILITY", "SCAN_PERMISSION_NOT_GRANTED", -1);
-        }
-        launchDiscoverable();
-    }
-
-    private void launchDiscoverable() {
-        if (hid == null || discoverablePending) return;
-        try {
-            Intent intent = new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE);
-            intent.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, BT_VISIBLE_SECONDS);
-            discoverablePending = true;
-            pairingWindow(BT_VISIBLE_SECONDS);
-            Diagnostics.event("HID_DISCOVERABLE", "REQUEST", -1);
-            startActivityForResult(intent, BT_VISIBLE_RESULT);
-        } catch (RuntimeException error) {
-            endPairingWindow();
-            Diagnostics.event("HID_DISCOVERABLE", "UNAVAILABLE", -1);
-            setStatus("Discoverable UI unavailable. Try system BT settings.");
-        }
-    }
-
-    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != BT_VISIBLE_RESULT) return;
-        discoverablePending = false;
-        if (hid == null) { endPairingWindow(); return; }
-        if (resultCode > 0) {
-            Diagnostics.event("HID_DISCOVERABLE", "ACCEPTED_SECONDS=" + resultCode, -1);
-            pairingWindow(resultCode);
-            String current = hid.checkState();
-            setStatus("Visible for " + resultCode + " s · " + current);
-        } else {
-            endPairingWindow();
-            Diagnostics.event("HID_DISCOVERABLE", "CANCELLED_OR_FAILED", -1);
-            hid.checkState();
-            setStatus("Visibility not confirmed. Retry or use paired host.");
-        }
-    }
-
-    private boolean hasScanPermission() {
-        String permission = Build.VERSION.SDK_INT >= 31 ? Manifest.permission.BLUETOOTH_SCAN
-                : Manifest.permission.ACCESS_FINE_LOCATION;
-        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
-    }
-
-    private void scanBluetoothHosts() {
-        if (busy || hid == null) return;
-        if (!hid.isRegistered()) { setStatus("Wait for HID ready or Retry HID."); return; }
-        if (hid.hasConnectedHost()) {
-            setStatus("Disconnect HID host first (do not unpair).");
-            return;
-        }
-        if (!hasScanPermission()) {
-            requestPermissions(new String[]{Build.VERSION.SDK_INT >= 31 ? Manifest.permission.BLUETOOTH_SCAN
-                    : Manifest.permission.ACCESS_FINE_LOCATION}, BT_SCAN);
-            return;
-        }
-        endPairingWindow();
-        final BluetoothHostDiscovery scan = new BluetoothHostDiscovery(this);
-        hostDiscovery = scan;
-        setBusy(true);
-        setStatus("Scanning Bluetooth hosts…");
-        // The bounded inquiry ends in at most 20 seconds; no wake lock or background scanning.
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        try {
-            scan.start(hosts -> {
-                if (hostDiscovery != scan) return;
-                hostDiscovery = null;
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                setBusy(false);
-                if (isFinishing() || isDestroyed() || hid == null) return;
-                if (hosts.isEmpty()) {
-                    setStatus("No Classic hosts found · make TV visible.");
-                    return;
-                }
-                setStatus("Found " + hosts.size() + " Bluetooth hosts.");
-                String[] labels = new String[hosts.size()];
-                for (int i = 0; i < labels.length; i++) labels[i] = hosts.get(i).label();
-                new AlertDialog.Builder(this).setTitle("Choose Bluetooth host")
-                        .setItems(labels, (d, i) -> confirmScanHost(hosts.get(i)))
-                        .setNegativeButton("Cancel", null).show();
-            });
-        } catch (Exception error) {
-            cancelHostScan();
-            setStatus(error instanceof java.io.IOException && error.getMessage() != null
-                    ? error.getMessage() : "Bluetooth scan unavailable.");
-        }
-    }
-
-    private void cancelHostScan() {
-        BluetoothHostDiscovery scan = hostDiscovery;
-        if (scan == null) return;
-        hostDiscovery = null;
-        scan.cancel();
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        setBusy(false);
-    }
-
-    private void confirmScanHost(BluetoothHostDiscovery.Host selected) {
-        if (hid == null) return;
-        final HidBackend target = hid;
-        new AlertDialog.Builder(this)
-                .setTitle(selected.bonded ? "Connect HID host?" : "Pair Bluetooth host?")
-                .setMessage(selected.name + "\n" + selected.address + "\n\n"
-                        + (selected.bonded ? "Connect only if this is your device."
-                        : "Confirm any matching pairing prompt on both devices. "
-                        + "After bonding, use Connect paired host."))
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton(selected.bonded ? "Connect" : "Pair", (d, w) -> {
-                    if (hid != target) return;
-                    if (selected.bonded) {
-                        run("Connecting host…", () -> {
-                            target.connect(selected.device);
-                            return true;
-                        }, ignored -> setStatus("Connect requested."));
-                    } else {
-                        run("Requesting pairing…", () -> target.pair(selected.device),
-                                this::setStatus);
-                    }
-                }).show();
-    }
-
-    private void chooseHost() {
-        if (hid == null) return;
-        try {
-            List<BluetoothDevice> devices = new ArrayList<>(hid.bonded());
-            if (devices.isEmpty()) { setStatus("No paired hosts · pair from TV."); return; }
-            String[] labels = new String[devices.size()];
-            for (int i = 0; i < labels.length; i++) {
-                String name = devices.get(i).getName();
-                labels[i] = (name == null ? "Bluetooth device" : name) + " · " + devices.get(i).getAddress();
-            }
-            new AlertDialog.Builder(this).setTitle("Choose paired TV / host")
-                    .setItems(labels, (d, i) -> {
-                        HidBackend target = hid;
-                        if (target != null) run("Connecting host…", () -> {
-                            target.connect(devices.get(i));
-                            return true;
-                        }, ignored -> setStatus("Connect requested."));
-                    }).setNegativeButton("Cancel", null).show();
-        } catch (Exception error) { setStatus("Paired devices unavailable."); }
-    }
-
-    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == BT_BLE) {
-            if (hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
-                    && hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)) enterBle();
-            else setStatus("Bluetooth LE permission denied.");
-        } else if (requestCode == BT_CONNECT) {
-            if (hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) enterHid();
-            else setStatus("Bluetooth connection permission denied.");
-        } else if (requestCode == BT_ADVERTISE && hid != null) {
-            Diagnostics.event("HID_PERMISSION", "ADVERTISE=" + hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)
-                    + " SCAN=" + hasPermission(Manifest.permission.BLUETOOTH_SCAN), -1);
-            if (hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)) launchDiscoverable();
-            else setStatus("Bluetooth visibility permission denied.");
-        } else if (requestCode == BT_SCAN && hid != null) {
-            Diagnostics.event("HID_SCAN_PERMISSION", hasScanPermission() ? "GRANTED" : "DENIED", -1);
-            if (hasScanPermission()) scanBluetoothHosts();
-            else setStatus("Bluetooth discovery permission denied.");
-        }
-    }
-
     private void pairAtIp(DeviceStore.Kind kind, String ip, String name) {
         if (kind == DeviceStore.Kind.GOOGLE_TV) {
             closeGoogleRemote();
             run("Requesting Google TV code…", () -> GoogleTvPairing.begin(wifi, ip, name), pairing -> {
-                if (!activityStarted) { worker.execute(pairing::close); setStatus("Pairing cancelled. Reopen and retry."); return; }
+                if (!activityStarted || !interactive) { worker.execute(pairing::close); setStatus("Pairing cancelled. Reopen and retry."); return; }
                 askGoogleCode(pairing);
             });
         } else {
@@ -939,7 +504,7 @@ public final class MainActivity extends Activity {
                 dialog.dismiss();
                 if (edit && device != null) {
                     DeviceStore.Device updated = device.withIp(ip);
-                    run("Saving IP…", () -> store.update(updated), state -> applyRegistry(state, true));
+                    run("Saving IP…", () -> store.update(updated), state -> applyRegistry(state, false));
                 } else {
                     DeviceStore.Device previous = registry.at(kind, ip);
                     if (previous != null) selectDevice(previous);
@@ -1057,46 +622,73 @@ public final class MainActivity extends Activity {
             backend = new GoogleTvBackend(wifi, paired);
             keys = GoogleTvBackend.basicKeys();
         }
+        if (getPreferences(MODE_PRIVATE).getBoolean("volume." + paired.id(), false)) {
+            keys.add(RemoteKey.VOLUME_UP);
+            keys.add(RemoteKey.VOLUME_DOWN);
+            keys.add(RemoteKey.MUTE);
+        }
         showRemote();
     }
 
-    private static final class Check {
-        final Set<RemoteKey> keys;
-        final boolean capabilityRead;
-        Check(Set<RemoteKey> keys, boolean capabilityRead) {
-            this.keys = keys;
-            this.capabilityRead = capabilityRead;
+    private void rememberCapabilities(Set<RemoteKey> learned) {
+        if (device == null || learned == null) return;
+        getPreferences(MODE_PRIVATE).edit()
+                .putBoolean("volume." + device.id(), learned.contains(RemoteKey.VOLUME_UP)).apply();
+        if (!keys.equals(learned)) {
+            keys = learned;
+            showRemote();
         }
     }
+
     private void checkConnection() {
         RemoteBackend target = backend;
-        if (target == null) return;
-        run("Checking connection…", () -> {
-            target.ping();
-            try { return new Check(target.capabilities(), true); }
-            catch (Exception ignored) { return new Check(target instanceof GoogleTvBackend
-                    ? GoogleTvBackend.basicKeys() : FireTvBackend.basicKeys(), false); }
-        }, result -> {
-            keys = result.keys;
-            showRemote();
-            setStatus(result.capabilityRead ? "Connected · " + device.ip() : "Connected · basic controls");
+        DeviceStore.Device selected = device;
+        if (target == null || selected == null) return;
+        run("Checking connection…", target::capabilities, result -> {
+            if (target != backend) return;
+            capabilityAttempted.add(selected.id());
+            rememberCapabilities(result);
+            setStatus("Connected · " + selected.ip());
         });
     }
 
+    private static final class SendResult {
+        final long elapsed;
+        final Set<RemoteKey> learned;
+        SendResult(long elapsed, Set<RemoteKey> learned) { this.elapsed = elapsed; this.learned = learned; }
+    }
+
     private void send(RemoteKey key) {
-        if (backend == null || !keys.contains(key)) return;
+        if (busy || !activityStarted || !interactive || backend == null || !keys.contains(key)) return;
         RemoteBackend target = backend;
+        DeviceStore.Device selected = device;
+        boolean learn = !capabilityAttempted.contains(selected.id())
+                && !getPreferences(MODE_PRIVATE).contains("volume." + selected.id());
+        long epoch = visibilityEpoch;
         run("Sending " + key.name() + "…", () -> {
             long start = Diagnostics.now();
             boolean ok = false;
+            long elapsed;
             try {
                 target.press(key);
                 ok = true;
-                return Diagnostics.now() - start;
+                elapsed = Diagnostics.now() - start;
             } finally {
-                Diagnostics.command(bluetoothBackend(target), target instanceof GoogleTvBackend, key, ok, Diagnostics.now() - start);
+                Diagnostics.command(target instanceof GoogleTvBackend, key, ok, Diagnostics.now() - start);
             }
-        }, elapsed -> setStatus((bluetoothBackend(target) ? "HID accepted · " : target instanceof GoogleTvBackend ? "Socket sent · " : "Sent · ") + elapsed + " ms"));
+            Set<RemoteKey> learned = null;
+            // Do not probe a TV on launch/switch. Learn once after actual use.
+            if (learn && epoch == visibilityEpoch) {
+                try { learned = target.capabilities(); }
+                catch (Exception e) { Diagnostics.event("CAPABILITIES", e.getClass().getSimpleName(), -1); }
+            }
+            return new SendResult(elapsed, learned);
+        }, result -> {
+            if (target != backend) return;
+            if (learn) capabilityAttempted.add(selected.id());
+            rememberCapabilities(result.learned);
+            setStatus((target instanceof GoogleTvBackend ? "Socket sent · " : "Sent · ") + result.elapsed + " ms");
+        });
     }
 
     private void setBusy(boolean value) {
@@ -1109,6 +701,7 @@ public final class MainActivity extends Activity {
         idleHandler.removeCallbacks(wifiIdleRelease);
         setBusy(true);
         setStatus(message);
+        long epoch = visibilityEpoch;
         worker.execute(() -> {
             long started = Diagnostics.now();
             try {
@@ -1121,8 +714,21 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     setBusy(false);
-                    success.accept(result);
-                    scheduleIdleRelease();
+                    try {
+                        // Persisted registry updates must be reflected even if the screen went dark.
+                        // Other results must not launch stale dialogs or trigger new network work.
+                        if (result instanceof DeviceStore.State || (activityStarted && interactive && epoch == visibilityEpoch)) {
+                            success.accept(result);
+                        } else {
+                            if (result instanceof GoogleTvPairing orphan) worker.execute(orphan::close);
+                            setStatus("Ready · try again");
+                        }
+                    } catch (RuntimeException error) {
+                        Diagnostics.failure("UI_CALLBACK", error, started);
+                        setStatus("Could not update remote. Retry.");
+                    } finally {
+                        scheduleIdleRelease();
+                    }
                 });
             } catch (Exception e) {
                 Diagnostics.failure("OPERATION", e, started);
@@ -1148,48 +754,107 @@ public final class MainActivity extends Activity {
 
     private void scheduleIdleRelease() {
         idleHandler.removeCallbacks(wifiIdleRelease);
-        if (!busy && !debugWifi && pendingGooglePair == null) idleHandler.postDelayed(wifiIdleRelease, WIFI_IDLE_MS);
+        if (activityStarted && interactive && !busy && !debugWifi && pendingGooglePair == null
+                && wifi.hasLease()) idleHandler.postDelayed(wifiIdleRelease, WIFI_IDLE_MS);
+    }
+
+    private boolean isScreenInteractive() {
+        PowerManager power = getSystemService(PowerManager.class);
+        return power != null && power.isInteractive();
+    }
+
+    private void updateInteractive(boolean next) {
+        if (!activityStarted || interactive == next) return;
+        interactive = next;
+        visibilityEpoch++;
+        if (next) {
+            wifi.start(); // no request until an actual command, discovery or explicit check
+            Diagnostics.event("SCREEN", "ACTIVE", -1);
+        } else {
+            suspendNetwork();
+        }
+    }
+
+    private void suspendNetwork() {
+        idleHandler.removeCallbacks(wifiIdleRelease);
+        cancelGooglePair("Pairing cancelled · reopen and retry.");
+        // The debug lease is also foreground & screen-on only.
+        if (debugWifi) setDebugWifi(false);
+        closeGoogleRemote();
+        wifi.stop();
+        Diagnostics.event("SCREEN", "NETWORK_SUSPENDED", -1);
+    }
+
+    private boolean notificationsAllowed() {
+        return Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void refreshOngoing(boolean mayAsk) {
+        if (device == null || !RemoteOngoing.enabled(this)) {
+            RemoteOngoing.cancel(this);
+        } else if (notificationsAllowed()) {
+            RemoteOngoing.publish(this, device.name());
+        } else if (mayAsk && activityStarted && interactive
+                && !getPreferences(MODE_PRIVATE).getBoolean("ongoing_permission_asked", false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("ongoing_permission_asked", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
+        }
+        if (ongoingButton != null)
+            ongoingButton.setText(RemoteOngoing.enabled(this) && notificationsAllowed()
+                    ? "Stop ongoing activity" : "Keep remote on watch");
+    }
+
+    private void toggleOngoing() {
+        if (RemoteOngoing.enabled(this) && notificationsAllowed()) {
+            RemoteOngoing.setEnabled(this, false);
+        } else {
+            RemoteOngoing.setEnabled(this, true);
+            getPreferences(MODE_PRIVATE).edit().remove("ongoing_permission_asked").apply();
+        }
+        refreshOngoing(true);
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            refreshOngoing(false);
+            if (!notificationsAllowed()) setStatus("Allow notifications to keep the remote on your watch face.");
+        }
     }
 
     @Override protected void onStart() {
         super.onStart();
         activityStarted = true;
-        wifi.start();
-        if (debugWifi) {
-            if (Diagnostics.now() >= debugWifiUntil) setDebugWifi(false);
-            else requestDebugWifi();
-        }
-        if (hid != null) hid.open();
-        if (ble != null) ble.open();
+        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenState, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(screenState, filter);
+        updateInteractive(isScreenInteractive());
+        if (device != null) refreshOngoing(false);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        updateInteractive(isScreenInteractive());
+        if (device != null) refreshOngoing(true);
     }
 
     @Override protected void onStop() {
         activityStarted = false;
-        cancelGooglePair("Pairing cancelled · reopen and retry.");
-        wifi.stop();
-        closeGoogleRemote();
-        endBleWakeWindow();
-        cancelHostScan();
-        idleHandler.removeCallbacks(wifiIdleRelease);
-        if (hid != null) hid.suspend();
-        if (ble != null) ble.suspend();
+        interactive = false;
+        visibilityEpoch++;
+        unregisterReceiver(screenState);
+        suspendNetwork();
         super.onStop();
     }
 
     @Override protected void onDestroy() {
         cancelGooglePair("Pairing cancelled.");
         closeGoogleRemote();
-        endBleWakeWindow();
-        cancelHostScan();
         idleHandler.removeCallbacks(wifiIdleRelease);
         idleHandler.removeCallbacks(debugWifiExpiry);
-        debugWifi = false;
         wifi.stop();
-        endPairingWindow();
-        if (hid != null) hid.close();
-        hid = null;
-        if (ble != null) ble.close();
-        ble = null;
         worker.shutdown(); // in-flight discrete request may finish; no key is held.
         super.onDestroy();
     }

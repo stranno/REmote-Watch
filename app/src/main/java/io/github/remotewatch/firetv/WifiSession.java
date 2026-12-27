@@ -72,6 +72,10 @@ public final class WifiSession {
         }
     }
 
+    public boolean hasLease() {
+        synchronized (lock) { return request != null; }
+    }
+
     public long lastAcquisitionMs() {
         synchronized (lock) { return lastAcquisitionMs; }
     }

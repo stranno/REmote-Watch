@@ -3,28 +3,13 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
-    <uses-feature android:name="android.hardware.bluetooth" android:required="false"/>
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
-    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
-    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE"/>
-    <!-- User-initiated Bluetooth discovery and visibility; never used for physical location. -->
-    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
-    <!-- Required by Android 10/11 and earlier for foreground Classic Bluetooth discovery. -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- DIAL activation is HTTP on a fixed private-LAN endpoint; remote commands remain pinned HTTPS. -->
     <application android:label="REmote Watch" android:icon="@drawable/ic_remote"
         android:theme="@style/AppTheme" android:allowBackup="false"
         android:usesCleartextTraffic="true" android:supportsRtl="true">
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true"/>
-        <!-- Opt-in TV-side diagnostic; no automatic scan, pairing or connection. -->
-        <activity android:name=".BluetoothProbeActivity" android:exported="true"
-            android:label="REmote Bluetooth Probe">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
-            </intent-filter>
-        </activity>
+        <receiver android:name=".OngoingStopReceiver" android:exported="false"/>
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

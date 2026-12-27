@@ -54,18 +54,26 @@ public final class GoogleTvBackend implements RemoteBackend {
         final long attempt;
         synchronized (lock) { attempt = generation; }
         Network network = wifi.acquire();
+        Session previous;
         synchronized (lock) {
             if (generation != attempt) throw new IOException("Remote inactive; reopen and retry.");
             if (session != null && session.ready() && network.equals(session.network)) return session;
-            if (session != null) { session.close(); session = null; }
+            previous = session;
+            session = null;
         }
+        if (previous != null) previous.close();
         long started = Diagnostics.now();
         GoogleTvIdentity identity = GoogleTvIdentity.load(device.id());
         SSLSocket socket = GoogleTvTls.connect(network, device.ip(), 6466, identity, device.fingerprint());
         Session created = new Session(network, socket);
+        boolean accepted;
         synchronized (lock) {
-            if (generation != attempt) { created.close(); throw new IOException("Remote inactive; reopen and retry."); }
-            session = created;
+            accepted = generation == attempt;
+            if (accepted) session = created;
+        }
+        if (!accepted) {
+            created.close();
+            throw new IOException("Remote inactive; reopen and retry.");
         }
         try {
             socket.setSoTimeout(16000);
@@ -78,30 +86,35 @@ public final class GoogleTvBackend implements RemoteBackend {
             return created;
         } catch (Exception e) { created.close(); throw e; }
     }
+    /** Invalidate immediately on any thread; TLS shutdown must never run on the UI. */
     public void close() {
+        Session previous;
         synchronized (lock) {
             generation++;
-            if (session != null) { session.close(); session = null; }
+            previous = session;
+            session = null;
         }
+        if (previous != null) previous.closeAsync();
     }
     private static final class Session {
         final Network network;
         final SSLSocket socket;
         final CountDownLatch started = new CountDownLatch(1);
-        volatile boolean open = true, remoteStarted;
+        final SessionShutdown shutdown = new SessionShutdown(started, this::closeTransport);
+        volatile boolean remoteStarted;
         volatile int features;
         final Object outputLock = new Object();
         Session(Network network, SSLSocket socket) { this.network = network; this.socket = socket; }
-        boolean ready() { return open && remoteStarted && (features & GoogleTvWire.KEY) != 0; }
+        boolean ready() { return !shutdown.isClosed() && remoteStarted && (features & GoogleTvWire.KEY) != 0; }
         void send(byte[] payload) throws IOException {
             synchronized (outputLock) {
-                if (!open) throw new IOException("Google TV connection closed. Retry.");
+                if (shutdown.isClosed()) throw new IOException("Google TV connection closed. Retry.");
                 GoogleTvWire.sendFrame(socket.getOutputStream(), payload);
             }
         }
         void read() {
             try {
-                while (open) {
+                while (!shutdown.isClosed()) {
                     List<GoogleTvWire.Field> f = GoogleTvWire.parse(GoogleTvWire.readFrame(socket.getInputStream()));
                     if (GoogleTvWire.field(f, 1) != null) {
                         features = (int) GoogleTvWire.number(GoogleTvWire.parse(GoogleTvWire.nested(f, 1)), 1)
@@ -118,14 +131,17 @@ public final class GoogleTvBackend implements RemoteBackend {
                     if (GoogleTvWire.field(f, 3) != null) Diagnostics.event("GTV_REMOTE", "SERVER_ERROR", -1);
                 }
             } catch (Exception error) {
-                if (open) Diagnostics.event("GTV_REMOTE", error instanceof SocketTimeoutException
+                if (!shutdown.isClosed()) Diagnostics.event("GTV_REMOTE", error instanceof SocketTimeoutException
                         ? "IDLE_TIMEOUT" : "READ_" + error.getClass().getSimpleName(), -1);
             } finally { close(); }
         }
-        void close() {
-            open = false;
-            started.countDown();
-            try { socket.close(); } catch (IOException ignored) {}
+        void close() { shutdown.close(); }
+        void closeAsync() { shutdown.closeAsync(); }
+        private void closeTransport() {
+            try { socket.close(); }
+            catch (IOException | RuntimeException e) {
+                Diagnostics.event("GTV_CLOSE", e.getClass().getSimpleName(), -1);
+            }
         }
     }
 }

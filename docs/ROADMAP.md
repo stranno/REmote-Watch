@@ -3,7 +3,7 @@
 ## Goal
 An independent, local-only Wear OS remote. Phone companion not required.
 One interface, several protocol adapters. Initial hardware: Galaxy Watch7,
-Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
+Amazon Fire TV Stick (including older Fire OS), TCL Google TV, and Relay.
 
 ## v0.1.0 — Fire TV protocol proof of concept
 - Native Java Android Activity tailored to a round watch and no runtime libraries.
@@ -39,110 +39,27 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Numeric IP entry uses four octet fields, with decimal canonicalization.
 - No DIAL polling or persistent keepalive; no changes to Telegram CI.
 
-## v0.1.1 — Diagnostics, discovery and experimental Bluetooth HID
-- DBG: rolling 80-event log, up to 80 successful command durations per transport,
-  session failure counts, and on-demand PSS/Java heap measurements.
-- Wi-Fi acquisition/loss/release, DIAL, TLS inspection, HTTPS, SSDP and HID stages.
-  No device identifiers, addresses, tokens, PINs or server bodies in diagnostics.
-- Active SSDP/DIAL discovery on the selected Wi-Fi network. Deduplicate by sender IP;
-  read bounded descriptors from that same private IPv4 sender, no redirects.
-  Fire TV-like descriptors rank first, other DIAL hosts are labelled; selection is
-  explicit, manual IPv4 remains available, and existing pinned identity is retained.
-- Classic Bluetooth HID keyboard + consumer control proof of concept via
-  BluetoothHidDevice. Pairing is handled by the system; D-pad, Enter, media and
-  candidate Back/Home/Menu/volume mappings. Host-dependent, not a Fire TV protocol.
-- No service, periodic scanning, permanent Wi-Fi request, or input while in
-  background. Existing single Wi-Fi pairing is unchanged.
-- Test on Watch7: register profile, pair from Fire TV or PC, try each key,
-  disconnect and return to app, note whether phone connection remains intact.
-  HID report acceptance measures local stack submission, not host receipt or display.
-- Next: stored multi-device list, certificate-validated IP changes, optional deep
-  standby Wake-on-LAN, rotary/haptics, and refined input mapping after hardware tests.
+## v0.1.1 — Diagnostics and discovery
+- Bounded SSDP/DIAL discovery, manual IPv4 fallback, opt-out diagnostics.
+- The experimental Bluetooth research and detailed intermediate revision notes
+  remain in the `experimental/bluetooth` branch.
+- Persistent signing added in v0.1.1.2; retain the dedicated key across versions.
 
-## v0.1.1.1 — Bluetooth pairing diagnostics
-- Galaxy Watch7 successfully registered HID in 8 ms; the supplied trace had no host
-  connection events. The exact cause of the failed pairing is not established.
-- Track the system discoverability request result, local scan mode, anonymous bond
-  transitions, explicit connection attempts, foreground transitions and HID state.
-- Request scan permission for visibility inspection only; no active Bluetooth scan.
-- Keep the foreground screen awake for the bounded discoverability window only.
-- Check current HID profile state on resume or via Check HID state. Do not pair
-  or connect automatically on a broadcast.
-
-## v0.1.1.2 — Persistent APK signing
-- Dedicated PKCS#12 signing key for debug and release builds when configured.
-- CI verifies the expected certificate SHA-256 before uploading an installable APK.
-- Pull requests build and test without the signing key or uploadable APK.
-- One final reinstall may be required to migrate from an old ephemeral debug certificate.
-
-## v0.1.1.3 — Reverse Bluetooth discovery
-- Hardware trace confirms the Watch7 enters discoverable mode for 120 s and
-  connects to an already bonded Android phone; commands work. Fire TV does not
-  list the watch; the precise cause is still unconfirmed.
-- One explicit, foreground-only Classic inquiry, up to 20 seconds, max 32
-  devices, deduplicated and filtered to non-LE-only candidates. Prioritize
-  likely TV names without hiding other hosts.
-- Explicit user selection and confirmation before Android system bonding.
-  No automatic connection or unpairing; use Connect paired host after success.
-- Log scan results by generic class/bond state and pairing transitions, not
-  names or addresses. The user must make the target discoverable if possible;
-  simultaneous non-discoverability cannot be solved by an inquiry.
-- On Android 11 or older, request foreground location permission only when
-  necessary for the system's Classic discovery API.
-
-## v0.1.1.4 — Diagnostic isolation
-- Correlate anonymous HID connection attempts, timing, profile and Activity state,
-  ACL events, control request metadata and local disconnect requests. No raw
-  report data or device identifiers; descriptor and reply behavior unchanged.
-- Distinguish application unregistration, local disconnect requests and observed
-  disconnects. The public API supplies no remote disconnect reason.
-- Bounded 240-event DBG history with monotonic timestamps; latency samples remain
-  bounded to 80 per transport.
-- Temporary, explicit 10-minute foreground Wi-Fi debug lease, no background
-  service or wake lock; normal network release policy restored on expiry.
-- Compare working phone HID sessions with the Xiaomi and Fire TV; obtain system
-  Bluetooth stack events if the application callbacks cannot explain rejection.
-
-## v0.1.1.5 — HID compatibility experiments
-- Preserve the original Standard descriptor; add Keyboard only (no Report ID
-  in Report Protocol), Boot keyboard (Report ID 1), and Gamepad variants.
-- Acknowledge valid keyboard LED output reports and use the correct neutral
-  input for each profile; Gamepad releases the hat to its null state.
-- One active registration at a time; explicitly disconnect before switching,
-  await the system's unregister callback, and retain the user's chosen mode.
-- Log the profile on connection attempts and SDP registration. Test each variant
-  with the Xiaomi and Fire TV; retain the working OnePlus bond as control.
-- Fresh TV bonding may be necessary if the host caches SDP; no auto-unpair.
-- Public HID APIs cannot force the host to choose Boot mode or set the watch's
-  global Bluetooth device class. If rejection persists, inspect HCI signalling.
-
-## v0.1.1.6 — Bluetooth Low Energy HID feasibility
-- Keep the working Classic HID and Fire TV paths; add a separate HOGP gamepad.
-- Publish standard HID service UUID 0x1812, Battery and Device Information
-  via a foreground GATT server; reuse the Windows-tested gamepad report map.
-- Encrypted attribute access, explicit approval of a system-bonded subscribed
-  host, single selected peer, bounded advertising and notification waits.
-- Log service registration, advertising, link status, report-map reads, CCC
-  subscription and local notification status, without peer addresses or payloads.
-- Validate on Watch7, then Xiaomi / Fire TV discovery and first-time pairing.
-  Public Android APIs cannot set a custom GAP Appearance or force the TV to
-  accept BLE HID. This experiment is independent of the Classic descriptors.
-
-## v0.2 — Google TV / Android TV
+## Google TV / Android TV goals (implemented in 0.1.2–0.1.2.1)
 - Remote v2 discovery (mDNS _androidtvremote2._tcp), PIN pairing on 6467, command
   channel over TLS on 6466, protobuf framing, device identity / client certificate.
-- Validate against Xiaomi Google TV, including power/volume and app-specific
+- Validate against TCL Google TV, including power/volume and app-specific
   capability differences.
 - No ADB, no developer options, no resident TV application.
 
-## v0.3 — Relay integration
+## Future — Relay integration
 - Design optional first-party LAN control endpoint in Relay, authenticated by
   user-approved short-code pairing and encrypted transport.
 - Player status, title, time/progress, toggle play/pause, skip +/-10 s, subtitles,
   audio track and return to library. Never expose Telegram credentials.
 - No changes to Relay until the general remote is proven.
 
-## v0.4 — Wear UX
+## Future — Wear UX
 - Multi-device picker, last-device launch, haptics, configurable button layout,
   optional tile/complication, usability with rotary input, proper localization.
 - Measure battery drainage and cold/warm action latency; suspend network activity
@@ -179,111 +96,8 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Initial version needs hardware validation. No APK size, latency, or compatibility
   promises yet. The pinned certificate may need renewal if the target rotates it.
 
-## TV-side Bluetooth diagnostic (0.1.1.7)
-- Sideload the signed APK on the television only; the watch can remain on 0.1.1.6.
-- Launch explicitly: `adb -s TV_SERIAL shell am start -n io.github.remotewatch/.BluetoothProbeActivity`.
-- With the existing watch Classic HID mode made visible, run Classic scan.
-  With the watch BLE HID mode made visible, run BLE scan separately. Keep the
-  watch screen awake and close the TV's native pairing screen before scanning.
-- The probe reports Android discovery results without app-side class/UUID filters,
-  including names, masked address suffixes, class, advertised HID UUID, cached
-  UUIDs, bond state and connectability. Android itself can still filter results.
-- Choose a discovered unbonded device only if desired to request system pairing;
-  the probe never automatically pairs, unpairs, or forces HID host connections.
-- Collect `adb -s TV_SERIAL logcat -d -v threadtime -s REmoteProbe:I "*:S"`.
-  Logs contain nearby Bluetooth device names and partial addresses; review before sharing.
-- No changes to the watch HID descriptors, transport, signing or CI.
-
-## BLE reconnect experiment (0.1.1.8)
-- TCL Google TV (G10/Android 12) confirmed functional BLE HID via TV-side
-  pairing probe. Existing 0.1.1.6 logs had 20/20 successful key reports after
-  manual host approval; opening a new session did not restore the connection.
-- Store only one explicitly approved bonded host and its last known CCC value
-  in app-private preferences; revalidate against OS bonds, clear on revocation.
-- Restore subscription on subsequent sessions for that exact identity only.
-  Still require evidence of encryption (encrypted GATT operation or API 36
-  link-encryption event); fail closed if the OS does not expose it.
-- Reconnect on entering the BLE screen via a bounded GATT autoConnect request
-  plus connectable advertising; adopt existing callbacks/requests for the
-  selected host, not arbitrary pre-existing companion-phone links.
-- A previously paired TV from 0.1.1.6 has no stored approval/CCC record. Start
-  with Choose paired BLE host, then approve once if it connects. If the TV
-  cached subscription state and does not write CCC again, one fresh initial
-  pairing may be necessary (do not blindly delete both TV Bluetooth identities).
-- Verify: close/reopen app, select BLE, confirm no pairing helper or repeated
-  approval needed, test keys, then repeat after TV standby. Capture
-  REMEMBERED_HOST, RECONNECT_REQUEST, LINK_CONNECTED, CCC_RESTORED and
-  ENCRYPTED_SEEN. If a link is established but encryption cannot be confirmed,
-  the input remains blocked; this is intentional.
-- Watch update only; existing 0.1.1.7 TV probe and signing configuration unchanged.
-
-## Automatic refresh of an existing BLE link (0.1.1.9)
-- In 0.1.1.8 on TCL, after swiping REmote Watch from Recents, the reopened
-  server attached an existing ACL with REMEMBERED=true and CCC_RESTORED=true
-  but ENCRYPTED_SEEN=false. The initial pairing had received LE_ENCRYPTION=true.
-- User confirmed manual Disconnect host -> Reconnect BLE restored control without
-  another pairing. Automate this sequence for the remembered host only, after
-  2.5 seconds for an existing link or 6.5 seconds for another link lacking
-  encryption evidence. Make at most one automatic refresh per foreground entry.
-- Cancel only our selected host's connection; retain bond, approval and CCC.
-  Prefer reconnect after a disconnect callback, with a bounded fallback.
-  Continue to require evidence of encryption before sending reports.
-- Stop pending recovery on leaving the screen, disconnecting, or forgetting
-  approval. Manual Reconnect BLE also retries a selected trusted stale link.
-- Verify after upgrading: leave the TV paired, start BLE, close through Recents,
-  reopen and enter BLE. Look for SECURITY_REFRESH_BEGIN, SECURITY_REFRESH_RECONNECT,
-  LE_ENCRYPTION=true/ENCRYPTED_GATT_TRAFFIC and BLE_REPORT PRESS_OK, without user
-  intervention. If unavailable, keep the input blocked; no infinite recovery loop.
-
-## Multi-host BLE and TV probe cleanup (0.1.1.10)
-- User confirmed Fire TV also pairs and accepts BLE HID via Probe. Returning to
-  the already-bonded TCL showed "waiting for HID subscription": the old
-  single-host preference had overwritten the TCL's saved CCC with the Fire TV's.
-- Store approval and known CCC independently for each exact bonded address;
-  distinguish unknown CCC from explicitly disabled CCC. Remember the last
-  connected/approved host and migrate the one legacy entry if present.
-- The paired-host selector shows remembered hosts first, with transport suffixes.
-  Selecting a different host switches the active app session without unbonding.
-  Revoking one host or receiving BOND_NONE removes only that host's records.
-- Older builds cannot reconstruct overwritten records automatically. For a
-  previously verified, still-bonded host only, the user may explicitly recover
-  the prior enabled subscription using "Recover prior HID subscription".
-  This requires the currently selected exact bonded peer and missing CCC
-  history; refuses to override an observed or stored disabled CCC. Bond,
-  authorization, encryption and foreground gates remain enforced. If recovery
-  fails, do a fresh pairing for that host only.
-- Probe now uses short fixed-height rows with HID advertisements placed first,
-  keeps full UUIDs/class in logcat, and records BLE advertising flags and raw
-  GAP Appearance for further discovery investigation.
-- Verify TCL -> Fire TV -> TCL without re-pairing, then close/reopen the watch
-  on each last-used host. Upgrade the Probe on Fire TV only if desired;
-  existing pairing utility continues to work.
-
-## Stable reconnect window and peer diagnostics (0.1.1.11)
-- With Fire TV powered off, the TCL did not produce a new successful GATT
-  connection callback in the supplied isolated test. Previous mixed-host logs
-  showed unselected peers reading Battery Level; identities were not logged.
-- Log partial address suffixes for selected and actually connected devices,
-  bond status, remembered status, GATT reads, and foreground/background changes.
-  The suffix is diagnostic only; full exact bond identity remains mandatory.
-- Keep one active advertising window on repeat requests for the same host,
-  rather than restarting advertising or cancelling a pending connection.
-  Use low-latency, high-power BLE advertisements during the bounded window;
-  explicitly mark discoverable when supported by Android.
-- Allow a single direct GATT connect request if a normal autoConnect request
-  has not attached a host after 15 seconds. Keep advertising during the retry;
-  cancel the fallback when the selected host attaches or leaves foreground.
-  This is a compatibility experiment, not a way to force the TV to subscribe.
-- On the watch, retain screen-on for at most 60 seconds during a pending
-  connection/approval/encryption episode; stop when ready, on explicit stop,
-  or on background. Repeated status events do not prolong the timer.
-- Test with the Watch7 visible and no repeated button presses for one minute.
-  Compare TARGET/PEER, BACKGROUND, DIRECT_FALLBACK_SCHEDULE, and GATT callbacks.
-  No changes to the saved host registry, CCC handling, report map, or signing.
-
 ## Multiple Wi-Fi devices and Android TV Remote v2 (0.1.2)
-- Prioritize Wi-Fi over further experimental HID investigation. Keep Classic
-  and BLE backends unchanged and accessible under Experimental Bluetooth.
+- Prioritize Wi-Fi over further experimental transport investigation.
 - Migrate the original encrypted Fire TV pairing to a multi-device AES-GCM
   registry, keeping its token and certificate fingerprint. A successful
   registry write removes the old record. The selected ID survives process
@@ -307,7 +121,7 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
 - Discovery is a bounded explicit operation. Manual IP remains the fallback;
   saved addresses are not silently reassigned on DHCP changes.
 - DBG separates Fire TV HTTP completion times, Google TV socket write times
-  (not render/ack times), and Bluetooth report times.
+  (not render/ack times).
 - Existing APK signing and CI/Telegram settings stay unchanged.
 - Verify in this order on actual hardware:
   1. Update over 0.1.1.11 without uninstalling; the saved Fire TV appears
@@ -339,4 +153,26 @@ Amazon Fire TV Stick (including older Fire OS), Xiaomi Google TV, and Relay.
   Failed pairing attempts still delete only their temporary identity.
 - Update without uninstalling; no changes to Fire TV records, application
   signing, existing Google TV identities or the persistent device registry.
-  Retry Add device -> Google TV. Real hardware verification pending.
+  Verified by the user on the Galaxy Watch7 and TCL Google TV.
+
+
+## v0.1.3 — Resident remote, switch safety and energy use
+- Preserve the complete pre-update source on `experimental/bluetooth`. Remove
+  both experimental transports, TV-side Probe, their permissions and tests from main.
+- Separate selection from connection; no TV request on app launch, resume or
+  device switch. Cache volume capabilities per device; discover on first use
+  or refresh using Check connection.
+- Invalidate selected Google TV session synchronously, close its TLS socket on
+  a dedicated worker with idempotent shutdown. Avoid close while holding the
+  session lock. Log UI callback exceptions without private data.
+- Post an official Wear OS Ongoing Activity for the selected remote. No foreground
+  service, wake lock, periodic notification refresh or background network polling.
+  The user can end the notification independently of the remote.
+- Release explicit Wi-Fi and Google TV session after 15 seconds idle or when
+  the watch becomes noninteractive, even if the Activity remains visible.
+  Debug lease also ends when the screen goes dark. A subsequent input reacquires
+  Wi-Fi as needed. In-flight requests are bounded and never replayed.
+- Test switching Fire TV / TCL repeatedly; screen off/on after 5 s and 20 s;
+  return via the Ongoing Activity; compare warm/cold DBG times and watch battery.
+- Retain the same application ID, device registry, per-TV credentials, signing
+  key, and Telegram CI. Update in place.

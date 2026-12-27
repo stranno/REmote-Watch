@@ -147,6 +147,7 @@ public final class DeviceStore {
     public synchronized State select(String id) throws Exception {
         State state = load();
         for (Device d : state.devices()) if (d.id().equals(id)) {
+            if (id.equals(state.activeId())) return state;
             State selected = new State(state.devices(), id);
             write(selected);
             return selected;
