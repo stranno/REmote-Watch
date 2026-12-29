@@ -75,6 +75,8 @@ are serialized and use the neutral hat for release. No global Bluetooth name or
 device-class changes, root, privileged APIs, or vendor impersonation. The
 PnP ID uses the Bluetooth test/internal identifier, not a production vendor ID.
 
+For a watch-only pairing experiment, see [Find TV via BLE](docs/TV-PAIRING.md).
+
 For the optional TV-side LE connection and encryption test, see [TCL LE trial](docs/LE-TRIAL.md).
 
 Select Bluetooth LE HID, then search for new controllers on the TV. Once

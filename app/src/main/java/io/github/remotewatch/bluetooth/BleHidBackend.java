@@ -63,7 +63,7 @@ public final class BleHidBackend implements RemoteBackend {
     private BluetoothLeAdvertiser advertiser;
     private AdvertiseCallback advertising;
     private BluetoothGattCharacteristic input;
-    private BluetoothDevice host, approved, expected, reconnectPending;
+    private BluetoothDevice host, approved, expected, reconnectPending, pairingTv;
     private final Set<BluetoothDevice> connectedPeers = new HashSet<>();
     private final Set<BluetoothDevice> encryptedPeers = new HashSet<>();
     private final SharedPreferences trust;
@@ -382,6 +382,7 @@ public final class BleHidBackend implements RemoteBackend {
         cancelPendingReconnect();
         stopAds();
         if (!d.equals(expected)) directTried = false;
+        pairingTv = null;
         expected = d;
         if (host != null && !isHost(d)) {
             BluetoothDevice old = host;
@@ -419,10 +420,31 @@ public final class BleHidBackend implements RemoteBackend {
         waitForHost();
     }
 
+    /** Explicit reverse pairing. Discovery alone must never replace a working link. */
+    public synchronized void pairScannedTv(BluetoothDevice d) throws IOException {
+        if (!foreground || !ready || server == null || advertising == null || !listening)
+            throw new IOException("Use Pair another BLE host first");
+        if (host != null || expected != null || refreshTarget != null)
+            throw new IOException("Disconnect host, then Pair another BLE host");
+        try {
+            if (d.getBondState() != BluetoothDevice.BOND_NONE)
+                throw new IOException("Already paired or pairing");
+            // API 36 has no public createBond(transport). A dual-mode peer may pick Classic.
+            int type = d.getType();
+            if (!d.createBond()) throw new IOException("Android declined pairing");
+            pairingTv = d;
+            expected = d;
+            update("Confirm pairing on both devices", "TV_PAIR_REQUEST TYPE=" + type + " PEER=" + peerId(d));
+        } catch (RuntimeException error) {
+            throw new IOException("Bluetooth pairing unavailable", error);
+        }
+    }
+
     public synchronized void pairAnother() {
         if (host != null) { status.accept("Disconnect current host first"); return; }
         cancelRefresh();
         cancelPendingReconnect();
+        pairingTv = null;
         expected = null;
         directTried = false;
         advertise();
@@ -600,9 +622,18 @@ public final class BleHidBackend implements RemoteBackend {
                     }
                     if (isHost(d)) { approved = null; subscribed = false; subscriptionKnown = false; }
                     encryptedPeers.remove(d);
+                    if (d.equals(pairingTv) && !isBonded(d)) {
+                        pairingTv = null;
+                        if (d.equals(expected)) expected = null;
+                        update("Pairing cancelled · retry pairing", "TV_BOND_NONE");
+                    }
                 } else if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(i.getAction())
                         && i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1) == BluetoothDevice.BOND_BONDED
-                        && isHost(d) && isBonded(d)) {
+                        && (isHost(d) || d.equals(pairingTv)) && isBonded(d)) {
+                    if (d.equals(pairingTv)) {
+                        pairingTv = null;
+                        if (host == null && d.equals(expected)) waitForHost();
+                    }
                     // Encrypted CCC writes can precede the final system bond broadcast.
                     saveSubscription(d);
                     update(checkState(), "HOST_BONDED PEER=" + peerId(d));
@@ -752,7 +783,7 @@ public final class BleHidBackend implements RemoteBackend {
             listening = false;
             try { context.unregisterReceiver(securityReceiver); } catch (RuntimeException ignored) {}
         }
-        connectedPeers.clear(); encryptedPeers.clear(); expected = null;
+        connectedPeers.clear(); encryptedPeers.clear(); expected = null; pairingTv = null;
         timer.removeCallbacks(setupExpiry);
         timer.removeCallbacks(backgroundExpiry);
         BluetoothGattServer old = server;
@@ -803,7 +834,8 @@ public final class BleHidBackend implements RemoteBackend {
                     if (state == BluetoothProfile.STATE_CONNECTED && result == BluetoothGatt.GATT_SUCCESS) {
                         if (connectedPeers.size() < 32 || d.equals(expected)) connectedPeers.add(d);
                         if (isHost(d)) return;
-                        boolean selected = d.equals(expected) && isBonded(d);
+                        boolean selected = d.equals(expected) && (isBonded(d)
+                                || (d.equals(pairingTv) && foreground && advertising != null));
                         if (host != null || !ready || (!selected &&
                                 (expected != null || !foreground || advertising == null))) {
                             Diagnostics.event("BLE_GATT", "PEER_DEFERRED SELECTED=" + selected

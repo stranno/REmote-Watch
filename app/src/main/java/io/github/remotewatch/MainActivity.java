@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.Manifest;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.le.ScanResult;
+import io.github.remotewatch.bluetooth.BleTvScan;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -93,7 +95,8 @@ public final class MainActivity extends Activity {
         }
     };
     private HidReports.Mode hidMode = HidReports.Mode.STANDARD;
-    private static final int BT_CONNECT = 21, BT_ADVERTISE = 22, BT_VISIBLE_RESULT = 23, BT_SCAN = 24, BT_BLE = 25;
+    private static final int BT_CONNECT = 21, BT_ADVERTISE = 22, BT_VISIBLE_RESULT = 23, BT_SCAN = 24, BT_BLE = 25, BT_TV_SCAN = 26;
+    private BleTvScan tvScan;
     private BluetoothHostDiscovery hostDiscovery;
     private static final int BT_AUDIO_TRIAL = 29;
     private static final int BT_VISIBLE_SECONDS = 120;
@@ -572,6 +575,7 @@ public final class MainActivity extends Activity {
         fullButton("Reconnect BLE", () -> {
             if (ble != null) { endBleWakeWindow(); ble.reconnectRemembered(); updateBleWakeWindow(); }
         });
+        fullButton("Find TV via BLE", this::scanBleTvs);
         fullButton("Choose paired BLE host", this::chooseBleHost);
         fullButton("Pair another BLE host", () -> {
             if (ble != null) { endBleWakeWindow(); ble.pairAnother(); updateBleWakeWindow(); }
@@ -591,6 +595,84 @@ public final class MainActivity extends Activity {
         fullButton("Return to Wi-Fi", this::leaveBle);
         fullButton("DBG", this::showDebug);
         ble.open();
+    }
+
+    private void scanBleTvs() {
+        if (ble == null || busy || tvScan != null) return;
+        if (!hasScanPermission()) {
+            requestPermissions(new String[]{Build.VERSION.SDK_INT >= 31 ? Manifest.permission.BLUETOOTH_SCAN
+                    : Manifest.permission.ACCESS_FINE_LOCATION}, BT_TV_SCAN);
+            return;
+        }
+        BleHidBackend target = ble;
+        setBusy(true);
+        setStatus("Looking for BLE TVs · 12 s");
+        tvScan = new BleTvScan((results, error) -> {
+            tvScan = null;
+            setBusy(false);
+            if (target != ble || !activityStarted || isFinishing() || isDestroyed()) return;
+            if (error != null) { setStatus(error); return; }
+            try { showBleTvs(target, results); }
+            catch (RuntimeException e) { setStatus("BLE results unavailable · check permissions"); }
+        });
+        android.bluetooth.BluetoothManager manager = getSystemService(android.bluetooth.BluetoothManager.class);
+        tvScan.start(manager == null ? null : manager.getAdapter());
+    }
+
+    private void showBleTvs(BleHidBackend target, List<ScanResult> results) {
+        List<String> labels = new ArrayList<>();
+        List<ScanResult> choices = new ArrayList<>();
+        int connectable = 0, saved = 0;
+        for (ScanResult result : results) {
+            BluetoothDevice d = result.getDevice();
+            boolean known = target.isRemembered(d);
+            boolean paired = d.getBondState() == BluetoothDevice.BOND_BONDED;
+            String name = BleTvScan.advertisedName(result);
+            if (name == null) name = d.getName();
+            if (name == null || name.trim().isEmpty()) name = "Unnamed";
+            name = name.replaceAll("[\\p{Cntrl}\\p{Cf}]", " ").trim();
+            if (name.length() > 40) name = name.substring(0, 40);
+            String address = d.getAddress();
+            String suffix = address.substring(address.length() - 5);
+            if (result.isConnectable()) connectable++;
+            if (known) saved++;
+            if (!result.isConnectable() && !paired) continue;
+            int index = known ? 0 : choices.size();
+            labels.add(index, (known ? "Saved · " : paired ? "Paired · " : "") + name
+                    + "\n…" + suffix + (result.isConnectable() ? " · Connectable" : " · Broadcast only"));
+            choices.add(index, result);
+            if (known) Diagnostics.event("BLE_TV_SCAN", "SAVED=" + suffix
+                    + " CONNECTABLE=" + result.isConnectable(), -1);
+        }
+        Diagnostics.event("BLE_TV_SCAN", "TOTAL=" + results.size() + " CONNECTABLE=" + connectable
+                + " SAVED=" + saved, -1);
+        setStatus("BLE scan · " + connectable + " connectable · " + saved + " saved");
+        if (choices.isEmpty()) return;
+        new AlertDialog.Builder(this).setTitle("BLE devices")
+                .setItems(labels.toArray(new String[0]), (dialog, i) -> {
+                    if (target != ble || !activityStarted) return;
+                    ScanResult result = choices.get(i);
+                    if (!result.isConnectable()) { setStatus("Broadcast only · cannot pair"); return; }
+                    confirmBleTv(target, result.getDevice());
+                }).setNegativeButton("Close", null).show();
+    }
+
+    private void confirmBleTv(BleHidBackend target, BluetoothDevice d) {
+        try {
+            if (d.getBondState() != BluetoothDevice.BOND_NONE) {
+                setStatus("Already paired or pairing · use Choose paired BLE host");
+                return;
+            }
+            new AlertDialog.Builder(this).setTitle("Pair from watch?")
+                    .setMessage(d.getAddress() + "\nOnly select your TV. Android chooses the transport"
+                            + " and may pair audio. Check the code on both screens.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Pair", (dialog, which) -> {
+                        if (ble != target || !activityStarted) return;
+                        try { target.pairScannedTv(d); }
+                        catch (java.io.IOException e) { setStatus(e.getMessage()); }
+                    }).show();
+        } catch (RuntimeException e) { setStatus("Check Bluetooth permissions"); }
     }
 
     private void chooseBleHost() {
@@ -832,6 +914,11 @@ public final class MainActivity extends Activity {
     }
 
     private void cancelHostScan() {
+        if (tvScan != null) {
+            tvScan.cancel();
+            tvScan = null;
+            setBusy(false);
+        }
         BluetoothHostDiscovery scan = hostDiscovery;
         if (scan == null) return;
         hostDiscovery = null;
@@ -899,6 +986,9 @@ public final class MainActivity extends Activity {
                     + " SCAN=" + hasPermission(Manifest.permission.BLUETOOTH_SCAN), -1);
             if (hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)) launchDiscoverable();
             else setStatus("Bluetooth visibility permission denied.");
+        } else if (requestCode == BT_TV_SCAN && ble != null) {
+            if (hasScanPermission()) scanBleTvs();
+            else setStatus("BLE scan permission denied.");
         } else if (requestCode == BT_SCAN && hid != null) {
             Diagnostics.event("HID_SCAN_PERMISSION", hasScanPermission() ? "GRANTED" : "DENIED", -1);
             if (hasScanPermission()) scanBluetoothHosts();
