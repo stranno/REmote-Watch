@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.15** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.16** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
@@ -19,7 +19,7 @@ remains available regardless of gesture settings.
 These are in-app pages, not system-installed Wear Tiles.
 
 Rotate the bezel/crown on Remote, Media or Relay playback to adjust TV volume when advertised.
-The first use checks support if unknown. Settings can reverse direction;
+The first use checks support if unknown. Settings → Controls can reverse direction;
 other cards keep their usual list navigation. The bounded volume queue is
 dropped on inactivity, cancellation or failure, never replayed.
 
@@ -195,3 +195,10 @@ and About. Touch the heading to return to the dial.
 Favorites use a two-column grid with local badges. Hold a tile to change
 its name or target, move it one position in reading order, or remove it.
 Settings → Appearance offers six accent colors, animations and timing.
+
+### Relay playback display
+
+When duration is known, the perimeter arc shows the fraction already played.
+Remaining time, estimated end and playback controls appear first. Scroll for
+position, chapters when available, and Settings · Relay to re-pair or forget.
+The current protocol provides neither a media title nor arbitrary relative seeks.

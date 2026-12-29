@@ -33,7 +33,8 @@ import io.github.remotewatch.core.RelayPlaybackClient;
 import io.github.remotewatch.core.OngoingLease;
 import relay.remote.PlaybackWire;
 import android.os.SystemClock;
-import android.widget.ProgressBar;
+import io.github.remotewatch.ui.RelayArc;
+import io.github.remotewatch.core.PlaybackDisplay;
 import io.github.remotewatch.core.RotarySteps;
 import io.github.remotewatch.firetv.ShortcutStore;
 import io.github.remotewatch.ui.RemoteDial;
@@ -118,7 +119,7 @@ public final class MainActivity extends Activity {
     private volatile long relayGeneration;
     private boolean relayInFlight, relayResumed;
     private TextView relayLeft, relayEnd, relayPosition;
-    private ProgressBar relayProgress;
+    private RelayArc relayProgress;
     private Button relayToggle, relayChapters, relayRefresh;
     private String relayNotice = "";
     private static final long RELAY_POLL_MS = 12_000;
@@ -207,6 +208,11 @@ public final class MainActivity extends Activity {
         else {
             CardHost host = cardHost(false);
             host.setBackgroundColor(BG);
+            if (page == Page.RELAY) {
+                relayProgress = new RelayArc(accent, dp(3));
+                host.setForeground(relayProgress);
+                content.setPadding(dp(21), dp(10), dp(21), dp(24));
+            } else relayProgress = null;
             host.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
             setContentView(host);
         }
@@ -261,6 +267,7 @@ public final class MainActivity extends Activity {
                 || value.equals(getString(R.string.ui_sending))
                 || value.startsWith(getString(R.string.ui_connected) + " · ")) return "";
         for (int id : new int[]{R.string.ui_socket_sent, R.string.ui_sent}) {
+            if (value.equals(getString(id))) return "";
             String prefix = getString(id) + " · ";
             if (value.startsWith(prefix) && value.endsWith(" ms"))
                 return option("latency", false) ? value.substring(prefix.length()) : "";
@@ -308,9 +315,26 @@ public final class MainActivity extends Activity {
         return row;
     }
 
-    private void key(LinearLayout row, String text, String description, RemoteKey action, boolean primary) {
+    private Button iconButton(int resource, String description, boolean primary, Runnable click) {
+        Button b = button("", description, primary, click);
+        android.graphics.drawable.Drawable icon = getDrawable(resource).mutate();
+        icon.setTint(primary ? BG : Color.WHITE);
+        android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{surface(primary ? accent : PANEL, 18), icon});
+        layers.setLayerGravity(1, Gravity.CENTER);
+        layers.setLayerSize(1, dp(23), dp(23));
+        b.setBackground(layers);
+        return b;
+    }
+
+    private void key(LinearLayout row, int icon, String description, RemoteKey action, boolean primary) {
         if (!keys.contains(action)) return;
-        Button b = button(text, description, primary, () -> send(action));
+        Button b = iconButton(icon, description, primary, () -> send(action));
+        b.setHapticFeedbackEnabled(option("haptics", true));
+        b.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            send(action);
+        });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(46), dp(46));
         lp.setMargins(dp(2), dp(2), dp(2), dp(2));
         row.addView(b, lp);
@@ -430,7 +454,7 @@ public final class MainActivity extends Activity {
         long left = ongoingSnapshot != null && relayClient.paired(device.id())
                 && age <= PlaybackWire.MAX_ESTIMATE_MS && ongoingSnapshot.state == PlaybackWire.State.PLAYING
                 ? ongoingSnapshot.remaining(age) : -1;
-        String caption = left > 0 ? "Relay · ≈ " + playbackTime(left) : getString(R.string.ui_relay_playback);
+        String caption = left > 0 ? "Relay · ≈ " + PlaybackDisplay.time(left) : getString(R.string.ui_relay_playback);
         cardButton(third, caption, this::showRelayCard);
         Button relay = buttons.get(buttons.size() - 1);
         relay.setTextColor(accent);
@@ -463,43 +487,59 @@ public final class MainActivity extends Activity {
         stopRelayCard();
         rotary.clear();
         page = Page.RELAY;
-        screen("‹ " + "Relay");
+        screen("‹ Relay");
         boolean paired = relayClient.paired(device.id());
-        content.addView(label(getString(R.string.ui_time_remaining), 11, MUTED));
+        if (paired) content.addView(label(getString(R.string.ui_time_remaining), 11, MUTED));
         relayLeft = label("—", 29, accent);
         relayLeft.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         content.addView(relayLeft, new LinearLayout.LayoutParams(-1, -2));
         relayEnd = label(getString(R.string.relay_end_unknown), 13, Color.WHITE);
         content.addView(relayEnd, new LinearLayout.LayoutParams(-1, -2));
-        relayProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        relayProgress.setMax(1000);
-        relayProgress.setProgressTintList(ColorStateList.valueOf(accent));
-        LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(-1, dp(7));
-        bar.setMargins(dp(10), dp(6), dp(10), dp(2));
-        content.addView(relayProgress, bar);
-        relayPosition = label("— / —", 11, MUTED);
-        content.addView(relayPosition, new LinearLayout.LayoutParams(-1, -2));
-        addStatus("");
+        relayLeft.setMaxLines(1);
+        relayLeft.setAutoSizeTextTypeUniformWithConfiguration(14, 30, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        relayLeft.getLayoutParams().height = dp(38);
+        relayEnd.setTextSize(11);
+        relayEnd.setMaxLines(1);
+        relayEnd.setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        relayEnd.getLayoutParams().height = dp(20);
         LinearLayout controls = row();
         relayToggle = button(getString(R.string.ui_play), getString(R.string.ui_play_or_pause_relay), true, this::toggleRelayPlayback);
+        relayToggle.setTextSize(13);
+        relayToggle.setMaxLines(2);
         controls.addView(relayToggle, new LinearLayout.LayoutParams(0, dp(44), 1f));
-        relayRefresh = button("↻", getString(R.string.ui_refresh_relay_playback), false, () -> relayRequest("STATE", null, -1));
+        relayRefresh = iconButton(R.drawable.media_refresh, getString(R.string.ui_refresh_relay_playback), false, () -> relayRequest("STATE", null, -1));
         LinearLayout.LayoutParams refresh = new LinearLayout.LayoutParams(dp(42), dp(44));
         refresh.setMargins(dp(4), 0, 0, 0);
         controls.addView(relayRefresh, refresh);
+        addStatus("");
+        relayPosition = label("— / —", 12, MUTED);
+        content.addView(relayPosition, new LinearLayout.LayoutParams(-1, -2));
+        if (!paired) {
+            controls.setVisibility(View.GONE);
+            relayPosition.setVisibility(View.GONE);
+            relayLeft.setVisibility(View.GONE);
+            relayEnd.setVisibility(View.GONE);
+        }
         fullButton(getString(R.string.ui_chapters), this::showRelayChapters);
         relayChapters = buttons.get(buttons.size() - 1);
-        fullButton(paired ? getString(R.string.ui_re_pair_watch) : getString(R.string.ui_pair_watch), this::pairRelay);
-        if (paired) fullButton(getString(R.string.ui_forget_relay), this::forgetRelay);
+        if (paired) fullButton(getString(R.string.ui_settings) + " · Relay", this::relayOptions);
+        else fullButton(getString(R.string.ui_pair_watch), this::pairRelay);
         relayNotice = paired ? getString(R.string.ui_start_relay_playback) : getString(R.string.ui_pair_in_relay_settings_first);
         renderRelayCard();
         if (paired && relayCardActive()) scheduleRelayPoll(0);
     }
 
-    private static String playbackTime(long ms) {
-        if (ms < 0) return "—";
-        long seconds = ms / 1000;
-        return String.format(java.util.Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    private void relayOptions() {
+        if (device == null || busy || relayInFlight) return;
+        DeviceStore.Device owner = device;
+        AlertDialog options = new AlertDialog.Builder(this).setTitle("Relay · " + owner.name())
+                .setItems(new String[]{getString(R.string.ui_re_pair_watch), getString(R.string.ui_forget_relay)},
+                        (dialog, index) -> {
+                            if (device != owner || !relayCardActive() || busy || relayInFlight) return;
+                            if (index == 0) pairRelay();
+                            else forgetRelay();
+                        }).setNegativeButton(R.string.ui_cancel, null).create();
+        options.show();
     }
 
     private long relayAge() { return Math.max(0, SystemClock.elapsedRealtime() - relayReceivedAt); }
@@ -514,20 +554,19 @@ public final class MainActivity extends Activity {
             relayLeft.setText("—");
             relayEnd.setText(R.string.relay_end_unknown);
             relayPosition.setText("— / —");
-            relayProgress.setProgress(0);
+            relayProgress.setProgress(-1);
         } else {
             long remaining = value.remaining(age);
             long position = value.estimate(age);
-            String left = playbackTime(remaining);
+            String left = PlaybackDisplay.time(remaining);
             relayLeft.setText(!fresh && remaining >= 0 ? getString(R.string.relay_remaining_approx, left) : left);
             String now = android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date());
             String end = remaining >= 0 && value.state == PlaybackWire.State.PLAYING && fresh
                     ? "≈ " + android.text.format.DateFormat.getTimeFormat(this)
                     .format(new java.util.Date(System.currentTimeMillis() + remaining)) : "—";
             relayEnd.setText(getString(R.string.relay_clocks, now, end));
-            relayPosition.setText(getString(R.string.relay_progress, playbackTime(position), playbackTime(value.durationMs)));
-            relayProgress.setProgress(value.durationMs > 0 ? (int)Math.min(1000,
-                    position * 1000 / value.durationMs) : 0);
+            relayPosition.setText(getString(R.string.relay_progress, PlaybackDisplay.time(position), PlaybackDisplay.time(value.durationMs)));
+            relayProgress.setProgress(PlaybackDisplay.progress(position, value.durationMs));
         }
         if (status != null) status.setText(!relayNotice.isEmpty() ? relayNotice : !fresh ? getString(R.string.ui_snapshot_stale_refresh) :
                 UiText.state(this, value.state) + " · " + (age / 1000) + " s");
@@ -535,6 +574,7 @@ public final class MainActivity extends Activity {
         relayToggle.setContentDescription(relayToggle.getText() + " Relay");
         relayToggle.setEnabled(fresh && !relayInFlight && !busy);
         int count = value == null ? 0 : value.chapters().length;
+        relayChapters.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
         relayChapters.setText(count == 0 ? getString(R.string.ui_chapters) + " · —" : getString(R.string.ui_chapters) + " (" + count + ")");
         relayChapters.setContentDescription(relayChapters.getText());
         relayChapters.setEnabled(fresh && count > 0 && value.seekable && !relayInFlight && !busy);
@@ -625,7 +665,7 @@ public final class MainActivity extends Activity {
         long position = value.estimate(relayAge());
         int current = -1;
         for (int i = 0; i < chapters.length; i++) {
-            labels[i] = (i + 1) + " · " + playbackTime(chapters[i]);
+            labels[i] = (i + 1) + " · " + PlaybackDisplay.time(chapters[i]);
             if (chapters[i] <= position) current = i;
         }
         idleHandler.removeCallbacks(relayPoll);
@@ -711,16 +751,16 @@ public final class MainActivity extends Activity {
         screen("‹ " + getString(R.string.ui_media));
         addStatus(statusMessage);
         LinearLayout transport = row();
-        key(transport, "⏯", getString(R.string.ui_play_or_pause), RemoteKey.PLAY_PAUSE, true);
-        key(transport, "☰", getString(R.string.ui_tv_options), RemoteKey.MENU, false);
+        key(transport, R.drawable.media_play_pause, getString(R.string.ui_play_or_pause), RemoteKey.PLAY_PAUSE, true);
+        key(transport, R.drawable.media_menu, getString(R.string.ui_tv_options), RemoteKey.MENU, false);
         LinearLayout nav = row();
-        key(nav, "↶", getString(R.string.ui_back), RemoteKey.BACK, false);
-        key(nav, "⌂", getString(R.string.ui_home), RemoteKey.HOME, false);
+        key(nav, R.drawable.media_back, getString(R.string.ui_back), RemoteKey.BACK, false);
+        key(nav, R.drawable.media_home, getString(R.string.ui_home), RemoteKey.HOME, false);
         if (keys.contains(RemoteKey.VOLUME_UP)) {
             LinearLayout volume = row();
-            key(volume, "−", getString(R.string.ui_volume_down), RemoteKey.VOLUME_DOWN, false);
-            key(volume, "♪", getString(R.string.ui_mute), RemoteKey.MUTE, false);
-            key(volume, "+", getString(R.string.ui_volume_up), RemoteKey.VOLUME_UP, false);
+            key(volume, R.drawable.media_volume_down, getString(R.string.ui_volume_down), RemoteKey.VOLUME_DOWN, false);
+            key(volume, R.drawable.media_mute, getString(R.string.ui_mute), RemoteKey.MUTE, false);
+            key(volume, R.drawable.media_volume_up, getString(R.string.ui_volume_up), RemoteKey.VOLUME_UP, false);
         } else {
             fullButton(getString(R.string.ui_check_volume_support), this::checkConnection);
             if (!getPreferences(MODE_PRIVATE).contains("volume." + device.id())
@@ -926,9 +966,18 @@ public final class MainActivity extends Activity {
         }
         if (device.kind() == DeviceStore.Kind.FIRE_TV)
             fullButton(getString(R.string.ui_browse_installed_apps), this::browseApps);
-        else
-            fullButton(relayIdLaunch(device) ? getString(R.string.ui_ids_via_relay) + " · " + getString(R.string.ui_on) : getString(R.string.ui_ids_via_relay) + " · " + getString(R.string.ui_off),
-                    this::toggleRelayIdLaunch);
+        else {
+            android.widget.Switch route = new android.widget.Switch(this);
+            route.setText(R.string.ui_ids_via_relay);
+            route.setChecked(relayIdLaunch(device));
+            route.setMinHeight(dp(44));
+            route.setEnabled(!busy);
+            route.setOnClickListener(v -> {
+                route.setChecked(relayIdLaunch(device));
+                if (!busy) toggleRelayIdLaunch();
+            });
+            content.addView(route);
+        }
         fullButton(device.kind() == DeviceStore.Kind.GOOGLE_TV ? getString(R.string.ui_pin_id_link) : getString(R.string.ui_pin_app_by_id), this::addShortcut);
         if (!saved.isEmpty()) fullButton(getString(R.string.ui_manage_pinned_apps), this::manageShortcuts);
     }
@@ -1611,7 +1660,8 @@ public final class MainActivity extends Activity {
         }, elapsed -> {
             if (target != backend) return;
             Diagnostics.input(target instanceof GoogleTvBackend ? "GTV" : "FIRE", warm, Diagnostics.now() - tapped);
-            setStatus((target instanceof GoogleTvBackend ? getString(R.string.ui_socket_sent) + " · " : getString(R.string.ui_sent) + " · ") + elapsed + " ms");
+            String sent = getString(target instanceof GoogleTvBackend ? R.string.ui_socket_sent : R.string.ui_sent);
+            setStatus(option("latency", false) ? sent + " · " + elapsed + " ms" : sent);
         });
     }
 

@@ -311,3 +311,10 @@ Amazon Fire TV Stick (including older Fire OS), TCL Google TV, and Relay.
 - Retire the Fire TV BLE beta after unreliable discovery in the native
   controller picker. Remove Bluetooth permissions and setup from the app.
 - Keep existing Wi-Fi and Relay pairings and the reviewed release workflow.
+
+## 0.1.13 to 0.1.16 — Watch UI
+- 0.1.13 — OLED dial, vector icons, key feedback and optional send times.
+- 0.1.14 — Grouped settings, TV ordering and a local Relay time estimate.
+- 0.1.15 — Editable favorites grid, local badges and accent color selection.
+- 0.1.16 — Circular playback progress, compact times and separate Relay settings.
+- Verify tap and swipe accuracy, text fit, session recovery and real playback on the watch before publication.
