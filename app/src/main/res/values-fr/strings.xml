@@ -191,4 +191,8 @@
     <string name="ui_ip_already_in_use">IP déjà utilisée.</string>
     <string name="ui_re_pair_relay">Réassociez Relay</string>
     <string name="ui_link">lien</string>
+    <string name="dial_haptics">Vibration des touches</string>
+    <string name="dial_latency">Afficher la latence</string>
+    <string name="dial_animation">Animations</string>
+    <string name="diagnostics">Diagnostic</string>
 </resources>

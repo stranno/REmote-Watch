@@ -191,4 +191,8 @@
     <string name="ui_ip_already_in_use">IP already in use.</string>
     <string name="ui_re_pair_relay">Re-pair Relay</string>
     <string name="ui_link">link</string>
+    <string name="dial_haptics">Key vibration</string>
+    <string name="dial_latency">Show latency</string>
+    <string name="dial_animation">Animations</string>
+    <string name="diagnostics">Diagnostics</string>
 </resources>

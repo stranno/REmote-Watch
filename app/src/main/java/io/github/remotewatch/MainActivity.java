@@ -66,7 +66,7 @@ import java.util.function.Consumer;
 import javax.net.ssl.SSLHandshakeException;
 
 public final class MainActivity extends Activity {
-    private static final int BG = Color.rgb(16, 18, 22);
+    private static final int BG = Color.BLACK;
     private static final int PANEL = Color.rgb(37, 45, 54);
     private static final int ACCENT = Color.rgb(120, 216, 197);
     private static final int MUTED = Color.rgb(167, 181, 190);
@@ -75,6 +75,23 @@ public final class MainActivity extends Activity {
     private boolean busy;
     private LinearLayout content;
     private TextView status;
+    private GradientDrawable activityDot;
+    private boolean operationFailed;
+    private boolean option(String key, boolean fallback) {
+        return getPreferences(MODE_PRIVATE).getBoolean(key, fallback);
+    }
+
+    private CheckBox preference(int label, String key, boolean fallback) {
+        CheckBox item = new CheckBox(this);
+        item.setText(label);
+        item.setTextColor(Color.WHITE);
+        item.setTextSize(13);
+        item.setMinHeight(dp(44));
+        item.setChecked(option(key, fallback));
+        item.setOnCheckedChangeListener((v, checked) ->
+                getPreferences(MODE_PRIVATE).edit().putBoolean(key, checked).apply());
+        return item;
+    }
     private String statusMessage = "";
     private RemoteDial dial;
     private enum Page { SETUP, REMOTE, CARDS, MEDIA, APPS, DEVICES, SETTINGS, GESTURES, RELAY }
@@ -167,6 +184,7 @@ public final class MainActivity extends Activity {
         if (page != Page.RELAY) stopRelayCard();
         buttons.clear();
         dial = null;
+        activityDot = null;
         status = null;
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -217,16 +235,27 @@ public final class MainActivity extends Activity {
         statusMessage = text;
         if (status != null) {
             status.setText(page == Page.REMOTE ? compactStatus(text) : text);
+            updateDialStatus();
             if (page == Page.REMOTE) status.setContentDescription(text + " · " + getString(R.string.ui_show_status));
         }
     }
 
-    private String compactStatus(String value) {
-        if (value.equals(getString(R.string.ui_selected_tap_a_key))) return getString(R.string.ui_ready);
-        if (value.startsWith(getString(R.string.ui_socket_sent) + " · ")) return value.substring((getString(R.string.ui_socket_sent) + " · ").length());
-        if (value.startsWith(getString(R.string.ui_sent) + " · ")) return value.substring((getString(R.string.ui_sent) + " · ").length());
-        if (value.startsWith(getString(R.string.ui_connected))) return getString(R.string.ui_connected);
+    private void updateDialStatus() {
+        if (page != Page.REMOTE || activityDot == null || status == null) return;
+        activityDot.setColor(busy ? 0xffffc369 : operationFailed ? 0xffff887e : ACCENT);
+        status.setVisibility(status.length() == 0 ? View.GONE : View.VISIBLE);
+        status.setTextColor(operationFailed ? 0xffffaaa2 : MUTED);
+    }
 
+    private String compactStatus(String value) {
+        if (value.equals(getString(R.string.ui_selected_tap_a_key))
+                || value.equals(getString(R.string.ui_sending))
+                || value.startsWith(getString(R.string.ui_connected) + " · ")) return "";
+        for (int id : new int[]{R.string.ui_socket_sent, R.string.ui_sent}) {
+            String prefix = getString(id) + " · ";
+            if (value.startsWith(prefix) && value.endsWith(" ms"))
+                return option("latency", false) ? value.substring(prefix.length()) : "";
+        }
         return value;
     }
 
@@ -284,7 +313,7 @@ public final class MainActivity extends Activity {
         addStatus(getString(R.string.ui_choose_a_device_or_pair_a_tv));
         fullButton(getString(R.string.ui_my_devices) + " (" + registry.devices().size() + ")", this::chooseDevice);
         fullButton(getString(R.string.ui_add_device), this::addDevice);
-        fullButton("DBG", this::showDebug);
+        fullButton(getString(R.string.diagnostics), this::showDebug);
     }
 
     private void showRemote() {
@@ -295,7 +324,8 @@ public final class MainActivity extends Activity {
         content = null;
         CardHost host = cardHost(true);
         host.setBackgroundColor(BG);
-        dial = new RemoteDial(this, keys, this::send, this::showCards);
+        dial = new RemoteDial(this, keys, this::send, this::showCards, ACCENT,
+                option("haptics", true), option("animations", true));
         dial.setEnabled(!busy);
         host.addView(dial, new FrameLayout.LayoutParams(-1, -1));
 
@@ -306,7 +336,13 @@ public final class MainActivity extends Activity {
         heading.setSingleLine(true);
         heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setPadding(dp(3), 0, dp(3), 0);
-        heading.setBackground(surface(BG, 12));
+        activityDot = new GradientDrawable();
+        activityDot.setShape(GradientDrawable.OVAL);
+        activityDot.setBounds(0, 0, dp(6), dp(6));
+        heading.setCompoundDrawablesRelative(activityDot, null, null, null);
+        heading.setCompoundDrawablePadding(dp(3));
+        heading.setPadding(dp(7), 0, dp(5), 0);
+        heading.setBackground(surface(0xff10191f, 12));
         heading.setContentDescription(device.name() + " · " + getString(R.string.ui_my_devices));
         heading.setOnClickListener(v -> { if (!busy) showDevicesCard(); });
         FrameLayout.LayoutParams top = new FrameLayout.LayoutParams(width, dp(22), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
@@ -323,6 +359,7 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(width, dp(22), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         bottom.bottomMargin = dp(4);
         host.addView(status, bottom);
+        updateDialStatus();
         setContentView(host);
         dial.requestFocus();
     }
@@ -713,7 +750,9 @@ public final class MainActivity extends Activity {
             showSettings();
         });
         fullButton(getString(R.string.ui_gestures), this::showGestureSettings);
-        fullButton("DBG", this::showDebug);
+        content.addView(preference(R.string.dial_haptics, "haptics", true));
+        content.addView(preference(R.string.dial_animation, "animations", true));
+        fullButton(getString(R.string.diagnostics), this::showDebug);
     }
 
     private void chooseOngoingTimeout() {
@@ -1106,6 +1145,7 @@ public final class MainActivity extends Activity {
         lease.setTextColor(Color.WHITE);
         lease.setChecked(debugWifi);
         lease.setEnabled(Diagnostics.enabled());
+        panel.addView(preference(R.string.dial_latency, "latency", false));
         panel.addView(lease);
         TextView log = label(debugText(), 10, Color.WHITE);
         log.setTypeface(Typeface.MONOSPACE);
@@ -1117,7 +1157,7 @@ public final class MainActivity extends Activity {
         });
         ScrollView scroll = new ScrollView(this);
         scroll.addView(panel);
-        new AlertDialog.Builder(this).setTitle("DBG")
+        new AlertDialog.Builder(this).setTitle(R.string.diagnostics)
                 .setView(scroll)
                 .setNeutralButton(Diagnostics.enabled() ? getString(R.string.ui_disable) : getString(R.string.ui_enable), (d, w) -> {
                     boolean next = !Diagnostics.enabled();
@@ -1512,6 +1552,8 @@ public final class MainActivity extends Activity {
 
     private void setBusy(boolean value) {
         busy = value;
+        if (value) operationFailed = false;
+        updateDialStatus();
         if (dial != null) dial.setEnabled(!value);
         for (Button button : buttons) button.setEnabled(!value);
         if (page == Page.RELAY && !value) renderRelayCard();
@@ -1567,6 +1609,7 @@ public final class MainActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     setBusy(false);
                     resetRotary();
+                    operationFailed = epoch == visibilityEpoch;
                     setStatus(epoch == visibilityEpoch ? error : getString(R.string.ui_ready_try_again));
                     if (e instanceof GoogleTvBackend.StartupTlsFailure && epoch == visibilityEpoch
                             && activityStarted && interactive && device != null && device.kind() == DeviceStore.Kind.GOOGLE_TV) {

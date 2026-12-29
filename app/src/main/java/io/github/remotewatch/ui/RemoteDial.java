@@ -24,7 +24,7 @@ import java.util.function.Consumer;
 
 /** All eight sectors plus OK have full radial hit areas and virtual accessible buttons. */
 public final class RemoteDial extends View {
-    private static final int BG = 0xff101216, PAD = 0xff253b43, AUX = 0xff252d36, ACCENT = 0xff78d8c5;
+    private static final int BG = Color.BLACK, PAD = 0xff20343c, AUX = 0xff1a222b;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path[] slices = new Path[8];
     private final Set<RemoteKey> keys;
@@ -35,12 +35,33 @@ public final class RemoteDial extends View {
     private float cx, cy, radius, downX, downY;
     private RemoteKey pressed;
     private boolean moved;
+    private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path[] icons = new Path[8];
+    private final int accent;
+    private final boolean vibrate, animatePress;
+    private RemoteKey pulse;
+    private float intensity;
+    private final android.animation.ValueAnimator fade = android.animation.ValueAnimator.ofFloat(1f, 0f);
 
-    public RemoteDial(Context context, Set<RemoteKey> keys, Consumer<RemoteKey> send, Runnable cards) {
+    public RemoteDial(Context context, Set<RemoteKey> keys, Consumer<RemoteKey> send, Runnable cards,
+                      int accent, boolean vibrate, boolean animatePress) {
         super(context);
         this.keys = EnumSet.copyOf(keys);
         this.send = send;
         this.cards = cards;
+        this.accent = accent;
+        this.vibrate = vibrate;
+        this.animatePress = animatePress;
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        paint.setPathEffect(new android.graphics.CornerPathEffect(dp(4)));
+        fade.setDuration(125);
+        fade.addUpdateListener(a -> {
+            intensity = (float)a.getAnimatedValue();
+            invalidate();
+        });
+        for (int i = 0; i < icons.length; i++) icons[i] = DialIcon.forKey(DialGeometry.RING[i]);
         slop = ViewConfiguration.get(context).getScaledTouchSlop();
         for (int i = 0; i < slices.length; i++) slices[i] = new Path();
         setFocusable(true);
@@ -78,13 +99,6 @@ public final class RemoteDial extends View {
 
     private float dp(float value) { return value * getResources().getDisplayMetrics().density; }
     private RemoteKey hit(float x, float y) { return DialGeometry.hit(x - cx, y - cy, radius); }
-    private static String symbol(RemoteKey key) {
-        return switch (key) {
-            case UP -> "▲"; case DOWN -> "▼"; case LEFT -> "◀"; case RIGHT -> "▶";
-            case OK -> "OK"; case BACK -> "↶"; case HOME -> "⌂"; case MENU -> "▦";
-            case PLAY_PAUSE -> "⏯"; default -> "";
-        };
-    }
     private String description(RemoteKey key) {
         return switch (key) {
             case UP -> getContext().getString(R.string.ui_up); case DOWN -> getContext().getString(R.string.ui_down); case LEFT -> getContext().getString(R.string.ui_left); case RIGHT -> getContext().getString(R.string.ui_right);
@@ -96,6 +110,12 @@ public final class RemoteDial extends View {
         return key == RemoteKey.MENU || keys.contains(key);
     }
     private void dispatch(RemoteKey key) {
+        if (vibrate) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+        if (animatePress) {
+            fade.cancel();
+            pulse = key;
+            fade.start();
+        }
         // This visible sector is strictly local; TV's MENU remains on the media card.
         if (key == RemoteKey.MENU) cards.run();
         else send.accept(key);
@@ -125,8 +145,8 @@ public final class RemoteDial extends View {
         RectF outer = new RectF(cx-radius, cy-radius, cx+radius, cy+radius);
         RectF hub = new RectF(cx-inner, cy-inner, cx+inner, cy+inner);
         for (int i = 0; i < slices.length; i++) {
-            float start = i * 45f - 22.5f + 1.4f;
-            float sweep = 45f - 2.8f;
+            float start = i * 45f - 22.5f + 1.7f;
+            float sweep = 45f - 3.4f;
             Path p = slices[i];
             p.reset();
             p.arcTo(outer, start, sweep, true);
@@ -143,21 +163,41 @@ public final class RemoteDial extends View {
         paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         for (int i = 0; i < slices.length; i++) {
             RemoteKey key = DialGeometry.RING[i];
-            paint.setColor(pressed == key ? ACCENT : key == RemoteKey.MENU ? 0xff31535d : (i % 2 == 0 ? PAD : AUX));
+            int base = key == RemoteKey.MENU ? 0xff29454c : (i % 2 == 0 ? PAD : AUX);
+            float light = highlight(key);
+            paint.setColor(androidx.core.graphics.ColorUtils.blendARGB(base, accent, light));
             canvas.drawPath(slices[i], paint);
             double angle = Math.toRadians(i * 45);
             float iconRadius = radius * ((key == RemoteKey.UP || key == RemoteKey.DOWN) ? .57f : .68f);
             float x = cx + (float)Math.cos(angle) * iconRadius;
             float y = cy + (float)Math.sin(angle) * iconRadius;
-            paint.setTextSize(dp(i % 2 == 0 ? 20 : 19));
-            paint.setColor(pressed == key ? BG : isEnabled() && hasAction(key) ? Color.WHITE : 0xff819098);
-            canvas.drawText(symbol(key), x, y - (paint.ascent()+paint.descent())/2, paint);
+            stroke.setColor(androidx.core.graphics.ColorUtils.blendARGB(
+                    isEnabled() && hasAction(key) ? Color.WHITE : 0xff89989c, BG, light));
+            stroke.setStrokeWidth(i % 2 == 0 ? 2.8f : 2.1f);
+            float scale = Math.min(dp(1), radius / 88f) * (1f - .09f * light);
+            canvas.save();
+            canvas.translate(x, y);
+            canvas.scale(scale, scale);
+            canvas.drawPath(icons[i], stroke);
+            canvas.restore();
         }
-        paint.setColor(isEnabled() ? ACCENT : 0xff49867e);
-        canvas.drawCircle(cx, cy, radius * DialGeometry.HUB - dp(1), paint);
+        float light = highlight(RemoteKey.OK);
+        paint.setColor(androidx.core.graphics.ColorUtils.blendARGB(
+                isEnabled() ? accent : 0xff648681, Color.WHITE, light * .6f));
+        canvas.drawCircle(cx, cy, (radius * DialGeometry.HUB - dp(1)) * (1f - .07f * light), paint);
         paint.setColor(BG);
         paint.setTextSize(dp(19));
         canvas.drawText("OK", cx, cy - (paint.ascent()+paint.descent())/2, paint);
+    }
+
+    private float highlight(RemoteKey key) {
+        return pressed == key ? 1f : pulse == key ? intensity : 0f;
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        fade.cancel();
+        intensity = 0;
+        super.onDetachedFromWindow();
     }
 
     @Override public void setEnabled(boolean enabled) {

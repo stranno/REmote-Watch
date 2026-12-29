@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.12** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.13** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
@@ -37,7 +37,7 @@ pins through Relay 0.1.25+ using `relay://launch?id=<package>`; Relay itself ope
 with `relay://open`. Enable Remote app launches and authorize apps locally on
 the TV first. Direct links are unchanged; no TV-side listener or catalog
 transfer is involved. Fire TV continues to launch by package ID.
-If a link is rejected, DBG records the
+If a link is rejected, Diagnostics records the
 TV's error code when available. Remote v2 has no
 installed-app catalogue. Both can pin a manually entered ID; Relay, Kodi and
 Stremio are optional presets, not assumed installed. Press a pinned app to
@@ -90,7 +90,7 @@ All Fire TV pairing and commands use certificate-pinned HTTPS. Google TV uses
 its per-TV Android Keystore identity and pinned server public key. Inputs
 are never replayed after ambiguous network errors.
 
-Use **DBG** for the last 240 events (monotonic elapsed-realtime timestamps),
+Use **Diagnostics** for the last 240 events (monotonic elapsed-realtime timestamps),
 memory and rolling command latency (last, mean and p95, 80 samples per transport).
 Diagnostics are enabled by default and can be disabled. **Keep Wi-Fi active
 (10 min)** overrides the idle timeout only with the screen active, and ends
@@ -155,7 +155,7 @@ are third-party products.
 
 The watch follows the system language (English fallback, Spanish, French,
 German, Italian and Portuguese). Technical diagnostics remain in English.
-DBG measures successful key taps through UI re-enablement, grouped by
+Diagnostics measures successful key taps through UI re-enablement, grouped by
 whether a Wi-Fi lease already existed. Compare p50 and p95 on the same watch.
 A lease does not guarantee a live TLS session. Volume discovery is deferred
 outside the first navigation command.
@@ -177,3 +177,11 @@ the successful main push run ID and the reviewed APK SHA-256. The workflow
 checks the commit, version and digest and publishes the same binary with
 generated notes and checksums. Existing tags are rejected. If publication
 fails after tag creation, inspect the tag before retrying.
+
+### Dial feedback
+
+The black dial uses local vector paths. Its hit areas are unchanged.
+The dot by the TV name indicates the last local operation (accent when idle,
+amber while busy, coral after failure). It is not a continuous connection test.
+Key vibration follows system haptics. Switch vibration and animations off in
+Settings. Turn on Show latency in Diagnostics to see individual send times.
