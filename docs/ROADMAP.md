@@ -298,3 +298,11 @@ Amazon Fire TV Stick (including older Fire OS), TCL Google TV, and Relay.
   new session. OS process termination need not deliver a lifecycle callback,
   so the native timeout remains the safety net.
 - No service, alarm, additional Wi-Fi requests, polling or wakelocks.
+
+## 0.1.9 through 0.1.11
+- System language resources, first-input latency statistics and explicit
+  recovery from Google TV startup TLS failures. Validate timings on hardware.
+- Fire TV BLE gamepad beta isolated from Wi-Fi. Test native discovery,
+  host approval, reconnection after sleep and return to Wi-Fi.
+- Build debug and R8 release candidates in CI. Publish only by manual
+  approval of the exact candidate from main.

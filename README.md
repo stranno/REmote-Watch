@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.10** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.11** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
@@ -97,13 +97,12 @@ Diagnostics are enabled by default and can be disabled. **Keep Wi-Fi active
 when the screen goes dark or the app stops. It is not a way to force Android
 to retain its wireless ADB port.
 
-The experimental Bluetooth transports, TV-side Probe and their research are
-preserved on the separate `experimental/bluetooth` branch at the pre-0.1.3
-revision. They are not built or requested by the main application.
+The TV-side Probe, Classic HID and Google TV Bluetooth research remain on
+`experimental/bluetooth`. Only the optional Fire TV gamepad is included here.
 
 ### Persistent signing for in-place updates
 
-GitHub Actions builds and uploads the debug APK on pushes and manual runs using
+GitHub Actions builds and uploads debug and release candidate APKs on pushes and manual runs using
 a dedicated, persistent PKCS#12 key. Pull requests build and run tests without
 access to the key and do not upload installable APKs.
 
@@ -180,3 +179,16 @@ requires a bond, approval, encryption and a HID notification subscription.
 Use the direction pad, OK and Back. The cards sector opens options including
 the Fire TV menu and return to Wi-Fi. Forget removes local approval only.
 Wi-Fi remains the default and is required for Google TV, apps and Relay.
+
+### Reviewed releases
+
+A normal push runs tests, debug lint and both builds. Actions checks both
+signing certificates and stores the optimized APK with SHA256SUMS in
+REmote-Watch-candidate. Artifacts expire. A build creates no release or tag.
+
+After reviewing the candidate on the watch, use Actions → Publish reviewed
+Wear OS candidate → Run workflow on main. Enter the exact tag (including v),
+the successful main push run ID and the reviewed APK SHA-256. The workflow
+checks the commit, version and digest and publishes the same binary with
+generated notes and checksums. Existing tags are rejected. If publication
+fails after tag creation, inspect the tag before retrying.

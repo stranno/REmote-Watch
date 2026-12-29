@@ -1,0 +1,47 @@
+name: Publish reviewed Wear OS candidate
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Approved tag including v (for example v0.1.11)'
+        required: true
+        type: string
+      run_id:
+        description: 'Successful Wear OS build run ID on current main'
+        required: true
+        type: string
+      sha256:
+        description: 'Approved APK checksum from SHA256SUMS'
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      BUILD_ID: ${{ inputs.run_id }}
+      DIGEST: ${{ inputs.sha256 }}
+    steps:
+      - name: Verify the reviewed artifact and publish it unchanged
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_ID" =~ ^[0-9]+$ ]]
+          [[ "$VERSION" =~ ^v[0-9]+(\.[0-9]+){2,3}$ ]]
+          [[ "$DIGEST" =~ ^[[:xdigit:]]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID" |
+            jq -e --arg sha "$GITHUB_SHA" '.head_sha == $sha and .head_branch == "main" and
+              .path == ".github/workflows/android.yml" and .event == "push" and .conclusion == "success"'
+          gh run download "$BUILD_ID" -R "$GITHUB_REPOSITORY" -n REmote-Watch-candidate
+          apk="REmote-Watch-$VERSION.apk"
+          printf '%s  %s\n' "${DIGEST,,}" "$apk" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+          # Refuse to reuse an existing tag, even if its release was removed.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$VERSION" -f sha="$GITHUB_SHA"
+          gh release create "$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes "$apk" SHA256SUMS
