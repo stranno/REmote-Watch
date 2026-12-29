@@ -44,6 +44,7 @@ public final class BluetoothProbeActivity extends Activity {
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final Map<String, String> known = new LinkedHashMap<>();
     private final Map<String, Button> rows = new LinkedHashMap<>();
+    private final LeHidProbe probe = new LeHidProbe(this::say);
     private BluetoothAdapter adapter;
     private BluetoothLeScanner scanner;
     private ScanCallback leCallback;
@@ -231,7 +232,7 @@ public final class BluetoothProbeActivity extends Activity {
         return "absent";
     }
 
-    private static String suffix(BluetoothDevice d) {
+    static String suffix(BluetoothDevice d) {
         String a = d.getAddress();
         return a.length() >= 5 ? a.substring(a.length() - 5) : "?";
     }
@@ -266,7 +267,7 @@ public final class BluetoothProbeActivity extends Activity {
             row.setEllipsize(TextUtils.TruncateAt.END);
             row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             row.setTextSize(15);
-            row.setOnClickListener(v -> pairDialog(d));
+
             // Fixed-height, single-line rows: Fire OS's widget theme may not
             // measure long wrapping UUID strings correctly on low-resolution TVs.
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(58));
@@ -274,13 +275,29 @@ public final class BluetoothProbeActivity extends Activity {
             results.addView(row, hid ? 0 : results.getChildCount(), lp);
             rows.put(key, row);
         }
+        row.setOnClickListener(v -> pairDialog(d, hid && Boolean.TRUE.equals(connectable)));
         // Keep detailed class, UUIDs and flags in logcat, not in scrollable buttons.
         row.setText(cleanName(name) + " · …:" + suffix(d) + " · " + source
                 + (hid ? " · HID" : "") + (d.getBondState() == BluetoothDevice.BOND_BONDED ? " · Paired" : ""));
     }
 
-    private void pairDialog(BluetoothDevice device) {
+    private void pairDialog(BluetoothDevice device, boolean leHid) {
         try {
+            if (leHid) {
+                AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("Try HID over LE?")
+                        .setMessage(cleanName(device.getName()) + " · …:" + suffix(device)
+                                + "\nLE test reads the watch’s encrypted PnP ID. Android may ask to pair."
+                                + " Only proceed for your watch.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("LE test", (d, w) -> {
+                            stop("LE_TEST");
+                            probe.start(this, device);
+                        });
+                if (device.getBondState() == BluetoothDevice.BOND_NONE)
+                    dialog.setNeutralButton("Pair as before", (d, w) -> pairDialog(device, false));
+                dialog.show();
+                return;
+            }
             if (device.getBondState() != BluetoothDevice.BOND_NONE) {
                 say("DEVICE_ALREADY_BONDED_OR_BONDING ID=…:" + suffix(device));
                 return;
@@ -298,6 +315,7 @@ public final class BluetoothProbeActivity extends Activity {
     }
 
     private void stop(String reason) {
+        probe.close();
         int previous = mode;
         mode = 0;
         timer.removeCallbacks(timeout);
@@ -314,6 +332,24 @@ public final class BluetoothProbeActivity extends Activity {
             try { if (adapter.isDiscovering()) adapter.cancelDiscovery(); } catch (RuntimeException ignored) {}
         }
         say(reason + " COUNT=" + known.size());
+    }
+
+    // Observe actual OS input without consuming it or recording typed characters.
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        android.view.InputDevice input = event.getDevice();
+        if (input != null && !input.isVirtual() && event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                && event.getRepeatCount() == 0 && event.getKeyCode() >= android.view.KeyEvent.KEYCODE_DPAD_UP
+                && event.getKeyCode() <= android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            Log.i(TAG, "DPAD_INPUT DEVICE=" + input.getId() + " SOURCE=" + event.getSource());
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        if (event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK)
+                && (event.getAxisValue(android.view.MotionEvent.AXIS_HAT_X) != 0
+                || event.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y) != 0))
+            Log.i(TAG, "HAT_INPUT DEVICE=" + event.getDeviceId());
+        return super.dispatchGenericMotionEvent(event);
     }
 
     @Override protected void onStop() {

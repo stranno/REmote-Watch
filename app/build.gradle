@@ -21,8 +21,8 @@ android {
         applicationId 'io.github.remotewatch.bluetooth'
         minSdk 28
         targetSdk 35
-        versionCode 26
-        versionName '0.1.2.2-bt'
+        versionCode 27
+        versionName '0.1.2.3-bt'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

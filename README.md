@@ -75,6 +75,8 @@ are serialized and use the neutral hat for release. No global Bluetooth name or
 device-class changes, root, privileged APIs, or vendor impersonation. The
 PnP ID uses the Bluetooth test/internal identifier, not a production vendor ID.
 
+For the optional TV-side LE connection and encryption test, see [TCL LE trial](docs/LE-TRIAL.md).
+
 Select Bluetooth LE HID, then search for new controllers on the TV. Once
 system-paired, use **Approve bonded host** on the watch; controls are disabled
 at the backend until an encrypted subscription and explicit approval are present.
