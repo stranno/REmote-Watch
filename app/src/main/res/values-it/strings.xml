@@ -191,17 +191,4 @@
     <string name="ui_ip_already_in_use">IP già usato.</string>
     <string name="ui_re_pair_relay">Riassocia Relay</string>
     <string name="ui_link">link</string>
-    <string name="ui_fire_tv_bluetooth_beta">Fire TV · Bluetooth (beta)</string>
-    <string name="ui_enable_bluetooth_and_allow_nearby_device">Attiva Bluetooth e consenti i dispositivi vicini</string>
-    <string name="ui_on_fire_tv_search_for_a_game_controller">Su Fire TV cerca un controller e scegli lo smartwatch.</string>
-    <string name="ui_confirm_pairing_on_both_devices">Conferma su entrambi i dispositivi</string>
-    <string name="ui_approve_this_fire_tv">Autorizzare questa Fire TV?</string>
-    <string name="ui_waiting_for_encryption">In attesa della cifratura</string>
-    <string name="ui_waiting_for_hid_subscription">In attesa della sottoscrizione HID</string>
-    <string name="ui_retry_bluetooth">Riprova Bluetooth</string>
-    <string name="ui_pair_another_fire_tv">Associa un’altra Fire TV</string>
-    <string name="ui_fire_tv_menu">Menu Fire TV</string>
-    <string name="ui_return_to_wi_fi">Torna al Wi-Fi</string>
-    <string name="ui_bluetooth_visibility_stopped">Visibilità Bluetooth terminata</string>
-    <string name="ui_reconnecting_to_fire_tv">Riconnessione a Fire TV…</string>
 </resources>

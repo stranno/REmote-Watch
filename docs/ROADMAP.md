@@ -306,3 +306,8 @@ Amazon Fire TV Stick (including older Fire OS), TCL Google TV, and Relay.
   host approval, reconnection after sleep and return to Wi-Fi.
 - Build debug and R8 release candidates in CI. Publish only by manual
   approval of the exact candidate from main.
+
+## 0.1.12 — Wi-Fi only
+- Retire the Fire TV BLE beta after unreliable discovery in the native
+  controller picker. Remove Bluetooth permissions and setup from the app.
+- Keep existing Wi-Fi and Relay pairings and the reviewed release workflow.

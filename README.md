@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.11** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.12** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
@@ -97,8 +97,8 @@ Diagnostics are enabled by default and can be disabled. **Keep Wi-Fi active
 when the screen goes dark or the app stops. It is not a way to force Android
 to retain its wireless ADB port.
 
-The TV-side Probe, Classic HID and Google TV Bluetooth research remain on
-`experimental/bluetooth`. Only the optional Fire TV gamepad is included here.
+Fire TV and Google TV use Wi-Fi exclusively. The watch app requests no
+Bluetooth permissions. Earlier research remains on `experimental/bluetooth`.
 
 ### Persistent signing for in-place updates
 
@@ -164,21 +164,6 @@ If Google TV closes TLS during startup, check the selected TV before confirming
 a new pairing. A closed connection alone cannot prove that the TV forgot
 the watch. Relay credentials can follow a replacement pairing only when
 the saved TV fingerprint matches.
-
-### Optional Fire TV Bluetooth beta
-
-Open Add device → Fire TV · Bluetooth, or use Settings on a Fire TV.
-This opens a separate BLE gamepad, independent of any Wi-Fi address.
-Only this screen requests nearby-device access. From Fire TV, search for
-a game controller, choose the watch and confirm the system bond. Approve
-only your own Fire TV on the watch. Android does not attest the vendor.
-Direct discovery varies by firmware and needs hardware validation.
-
-The watch remembers the last approved Bluetooth host separately. Input
-requires a bond, approval, encryption and a HID notification subscription.
-Use the direction pad, OK and Back. The cards sector opens options including
-the Fire TV menu and return to Wi-Fi. Forget removes local approval only.
-Wi-Fi remains the default and is required for Google TV, apps and Relay.
 
 ### Reviewed releases
 
