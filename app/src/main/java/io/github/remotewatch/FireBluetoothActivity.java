@@ -140,8 +140,14 @@ public final class FireBluetoothActivity extends Activity {
     private void confirm() {
         BluetoothDevice target = ble.candidate();
         if (target == null || !allowed()) return;
-        String address = target.getAddress();
-        String name = target.getName();
+        String address, name;
+        try {
+            address = target.getAddress();
+            name = target.getName();
+        } catch (SecurityException revoked) {
+            failed();
+            return;
+        }
         new AlertDialog.Builder(this).setTitle(R.string.ui_approve_this_fire_tv)
                 .setMessage((name == null ? "" : name) + " …" + address.substring(address.length() - 5))
                 .setNegativeButton(R.string.ui_cancel, null)

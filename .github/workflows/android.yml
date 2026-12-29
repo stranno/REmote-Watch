@@ -91,6 +91,13 @@ jobs:
           name: REmote-Watch-candidate
           path: candidate/
           if-no-files-found: error
+      - name: Summarize lint findings
+        if: always()
+        run: |
+          report=app/build/reports/lint-results-debug.txt
+          if [[ -f "$report" ]]; then
+            grep -E "Error:|Warning:|[0-9]+ errors?," "$report" || true
+          fi
       - name: Upload lint results
         if: always()
         uses: actions/upload-artifact@v4
