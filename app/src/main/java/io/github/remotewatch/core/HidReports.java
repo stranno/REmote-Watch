@@ -11,7 +11,8 @@ public final class HidReports {
         STANDARD("Standard"),
         KEYBOARD_ONLY("Keyboard only"),
         BOOT_KEYBOARD("Boot keyboard"),
-        GAMEPAD("Gamepad");
+        GAMEPAD("Gamepad"),
+        MEDIA_REMOTE("Media remote");
         public final String label;
         Mode(String label) { this.label = label; }
 
@@ -21,7 +22,7 @@ public final class HidReports {
             return this == KEYBOARD_ONLY && reportMode ? 0 : KEYBOARD;
         }
         public Set<RemoteKey> capabilities() {
-            if (this == STANDARD) return EnumSet.allOf(RemoteKey.class);
+            if (this == STANDARD || this == MEDIA_REMOTE) return EnumSet.allOf(RemoteKey.class);
             return EnumSet.of(RemoteKey.UP, RemoteKey.DOWN, RemoteKey.LEFT, RemoteKey.RIGHT,
                     RemoteKey.OK, RemoteKey.BACK, RemoteKey.MENU);
         }
@@ -70,6 +71,7 @@ public final class HidReports {
             case KEYBOARD_ONLY -> keyboardDescriptor(false);
             case BOOT_KEYBOARD -> keyboardDescriptor(true);
             case GAMEPAD -> gamepadDescriptor();
+            case MEDIA_REMOTE -> mediaDescriptor();
         };
     }
 
@@ -80,6 +82,7 @@ public final class HidReports {
             case STANDARD -> id == KEYBOARD ? new byte[8] : id == CONSUMER ? new byte[2] : null;
             case KEYBOARD_ONLY, BOOT_KEYBOARD -> id == mode.keyboardId(reportMode) ? new byte[8] : null;
             case GAMEPAD -> id == 0 ? new byte[]{0,0,8,0,0} : null;
+            case MEDIA_REMOTE -> id == 0 ? new byte[2] : null;
         };
     }
 
@@ -91,6 +94,15 @@ public final class HidReports {
         if (!mode.capabilities().contains(key) || (!reportMode && !mode.supportsBoot()))
             throw new IllegalArgumentException("Unsupported HID key or protocol");
         if (mode == Mode.STANDARD) return forKey(key);
+        if (mode == Mode.MEDIA_REMOTE) {
+            // Consumer page Menu controls; the host decides which usages it maps.
+            int usage = switch (key) {
+                case UP -> 0x42; case DOWN -> 0x43; case LEFT -> 0x44; case RIGHT -> 0x45;
+                case OK -> 0x41; case MENU -> 0x40; case BACK -> 0x224; case HOME -> 0x223;
+                case PLAY_PAUSE -> 0xCD; case VOLUME_UP -> 0xE9; case VOLUME_DOWN -> 0xEA; case MUTE -> 0xE2;
+            };
+            return new Report(0, new byte[]{(byte) usage, (byte)(usage >>> 8)});
+        }
         if (mode.keyboard()) {
             int usage = switch (key) {
                 case UP -> 0x52; case DOWN -> 0x51; case LEFT -> 0x50; case RIGHT -> 0x4F;
@@ -112,6 +124,13 @@ public final class HidReports {
         }
         return new Report(0, press, neutralInput(Mode.GAMEPAD, true, 0));
     }
+    /** Consumer-only Application Collection, one 16-bit usage, no report ID. */
+    private static byte[] mediaDescriptor() {
+        return new byte[]{0x05,0x0C,0x09,0x01,(byte)0xA1,0x01,
+                0x15,0x00,0x26,(byte)0xFF,0x03,0x19,0x00,0x2A,(byte)0xFF,0x03,
+                0x75,0x10,(byte)0x95,0x01,(byte)0x81,0x00,(byte)0xC0};
+    }
+
     public static byte[] descriptor() {
         int[] values = {
             0x05,0x01,0x09,0x06,0xA1,0x01,0x85,0x01,

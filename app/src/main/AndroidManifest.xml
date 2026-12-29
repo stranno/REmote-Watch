@@ -13,7 +13,7 @@
     <!-- Required by Android 10/11 and earlier for foreground Classic Bluetooth discovery. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>
     <!-- DIAL activation is HTTP on a fixed private-LAN endpoint; remote commands remain pinned HTTPS. -->
-    <application android:label="REmote Watch" android:icon="@drawable/ic_remote"
+    <application android:label="REmote Watch BT" android:icon="@drawable/ic_remote"
         android:theme="@style/AppTheme" android:allowBackup="false"
         android:usesCleartextTraffic="true" android:supportsRtl="true">
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true"/>
@@ -25,6 +25,7 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".AudioPairActivity" android:exported="false" android:label="Audio-first test"/>
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

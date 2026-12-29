@@ -117,6 +117,10 @@ public class HidReportsTest {
                     assertEquals(java.util.Map.of(0,40), input);
                     assertTrue(output.isEmpty());
                 }
+                case MEDIA_REMOTE -> {
+                    assertEquals(java.util.Map.of(0,16), input);
+                    assertTrue(output.isEmpty());
+                }
             }
         }
     }

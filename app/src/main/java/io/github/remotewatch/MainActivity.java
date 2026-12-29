@@ -95,6 +95,7 @@ public final class MainActivity extends Activity {
     private HidReports.Mode hidMode = HidReports.Mode.STANDARD;
     private static final int BT_CONNECT = 21, BT_ADVERTISE = 22, BT_VISIBLE_RESULT = 23, BT_SCAN = 24, BT_BLE = 25;
     private BluetoothHostDiscovery hostDiscovery;
+    private static final int BT_AUDIO_TRIAL = 29;
     private static final int BT_VISIBLE_SECONDS = 120;
     private boolean discoverablePending, visibilityPermissionAsked;
     private final Runnable finishPairingWindow = () -> {
@@ -222,6 +223,7 @@ public final class MainActivity extends Activity {
         fullButton("Add device", this::addDevice);
         fullButton("Bluetooth HID (experimental)", this::enterHid);
         fullButton("Bluetooth LE (experimental)", this::enterBle);
+        fullButton("Audio-first test", this::openAudioTrial);
         fullButton("DBG", this::showDebug);
     }
 
@@ -249,8 +251,8 @@ public final class MainActivity extends Activity {
         });
         fullButton("Experimental Bluetooth", () -> new AlertDialog.Builder(this)
                 .setTitle("Experimental")
-                .setItems(new String[]{"Classic HID", "BLE HID"}, (d, i) -> {
-                    if (i == 0) enterHid(); else enterBle();
+                .setItems(new String[]{"Classic HID", "BLE HID", "Audio-first test"}, (d, i) -> {
+                    if (i == 0) enterHid(); else if (i == 1) enterBle(); else openAudioTrial();
                 }).setNegativeButton("Cancel", null).show());
         fullButton("DBG", this::showDebug);
     }
@@ -444,6 +446,22 @@ public final class MainActivity extends Activity {
         return Build.VERSION.SDK_INT < 31 || checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private void openAudioTrial() {
+        if (busy) return;
+        cancelHostScan();
+        endPairingWindow();
+        endBleWakeWindow();
+        if (hid != null) { hid.close(); hid = null; }
+        if (ble != null) { ble.close(); ble = null; }
+        closeGoogleRemote();
+        backend = null;
+        if (debugWifi) setDebugWifi(false);
+        wifi.releaseIdle();
+        // Native audio pairing must take place WITHOUT our HID/GATT advertised.
+        showSetup();
+        startActivityForResult(new Intent(this, AudioPairActivity.class), BT_AUDIO_TRIAL);
+    }
+
     private void enterHid() {
         if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) {
             requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, BT_CONNECT);
@@ -483,6 +501,7 @@ public final class MainActivity extends Activity {
                     ignored -> setStatus("Disconnect requested."));
         });
         fullButton("Retry HID", this::enterHid);
+        fullButton("Audio-first test", this::openAudioTrial);
         fullButton("Return to Wi-Fi", this::leaveHid);
         fullButton("DBG", this::showDebug);
     }
@@ -568,6 +587,7 @@ public final class MainActivity extends Activity {
                 .setMessage("Other approved hosts and system pairing are not removed.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Forget", (dialog, which) -> { if (ble != null) ble.forgetApproval(); }).show());
+        fullButton("Audio-first test", this::openAudioTrial);
         fullButton("Return to Wi-Fi", this::leaveBle);
         fullButton("DBG", this::showDebug);
         ble.open();
@@ -727,6 +747,24 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == BT_AUDIO_TRIAL) {
+            if (resultCode == RESULT_OK && data != null) {
+                String trial = data.getStringExtra("trial");
+                getWindow().getDecorView().post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if ("media".equals(trial)) {
+                        hidMode = HidReports.Mode.MEDIA_REMOTE;
+                        getPreferences(MODE_PRIVATE).edit().putString("hid_mode", hidMode.name()).apply();
+                        enterHid();
+                    } else if ("standard".equals(trial)) {
+                        hidMode = HidReports.Mode.STANDARD;
+                        getPreferences(MODE_PRIVATE).edit().putString("hid_mode", hidMode.name()).apply();
+                        enterHid();
+                    } else if ("ble".equals(trial)) enterBle();
+                });
+            }
+            return;
+        }
         if (requestCode != BT_VISIBLE_RESULT) return;
         discoverablePending = false;
         if (hid == null) { endPairingWindow(); return; }

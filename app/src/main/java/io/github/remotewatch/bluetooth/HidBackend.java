@@ -607,8 +607,11 @@ public final class HidBackend implements RemoteBackend {
         try {
             registering = true;
             byte[] descriptor = HidReports.descriptor(mode);
-            byte subclass = mode == HidReports.Mode.GAMEPAD
-                    ? BluetoothHidDevice.SUBCLASS2_GAMEPAD : BluetoothHidDevice.SUBCLASS1_KEYBOARD;
+            byte subclass = switch (mode) {
+                case GAMEPAD -> BluetoothHidDevice.SUBCLASS2_GAMEPAD;
+                case MEDIA_REMOTE -> BluetoothHidDevice.SUBCLASS2_REMOTE_CONTROL;
+                default -> BluetoothHidDevice.SUBCLASS1_KEYBOARD;
+            };
             String name = mode == HidReports.Mode.STANDARD ? "REmote Watch"
                     : "REmote Watch " + mode.label;
             String description = switch (mode) {
@@ -616,6 +619,7 @@ public final class HidBackend implements RemoteBackend {
                 case KEYBOARD_ONLY -> "Keyboard remote";
                 case BOOT_KEYBOARD -> "Boot keyboard remote";
                 case GAMEPAD -> "Gamepad remote";
+                case MEDIA_REMOTE -> "Consumer control remote";
             };
             Diagnostics.event("HID_PROFILE", "REGISTER PROFILE=" + mode.name()
                     + " SUBCLASS=" + (subclass & 255) + " DESCRIPTOR_BYTES=" + descriptor.length, -1);
