@@ -195,4 +195,11 @@
     <string name="dial_latency">Mostra latenza</string>
     <string name="dial_animation">Animazioni</string>
     <string name="diagnostics">Diagnostica</string>
+    <string name="controls">Comandi</string>
+    <string name="appearance">Aspetto</string>
+    <string name="session">Sessione</string>
+    <string name="about">Informazioni</string>
+    <string name="move_up">Sposta su</string>
+    <string name="move_down">Sposta giù</string>
+    <string name="hold_edit">Tieni premuto per modificare</string>
 </resources>

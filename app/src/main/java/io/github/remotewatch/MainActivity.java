@@ -81,8 +81,9 @@ public final class MainActivity extends Activity {
         return getPreferences(MODE_PRIVATE).getBoolean(key, fallback);
     }
 
-    private CheckBox preference(int label, String key, boolean fallback) {
-        CheckBox item = new CheckBox(this);
+    private android.widget.Switch preference(int label, String key, boolean fallback) {
+        android.widget.Switch item = new android.widget.Switch(this);
+        item.setSwitchPadding(dp(6));
         item.setText(label);
         item.setTextColor(Color.WHITE);
         item.setTextSize(13);
@@ -94,7 +95,7 @@ public final class MainActivity extends Activity {
     }
     private String statusMessage = "";
     private RemoteDial dial;
-    private enum Page { SETUP, REMOTE, CARDS, MEDIA, APPS, DEVICES, SETTINGS, GESTURES, RELAY }
+    private enum Page { SETUP, REMOTE, CARDS, MEDIA, APPS, DEVICES, SETTINGS, GESTURES, RELAY, CONTROLS, APPEARANCE, SESSION, TV }
     private Page page = Page.SETUP;
     private ShortcutStore shortcuts;
     private final RotarySteps rotary = new RotarySteps();
@@ -205,6 +206,10 @@ public final class MainActivity extends Activity {
             host.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
             setContentView(host);
         }
+        if (page != Page.SETUP && option("animations", true)) {
+            content.setAlpha(.65f);
+            content.animate().alpha(1f).setDuration(135).start();
+        }
         TextView heading = label(title, 14, ACCENT);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         content.addView(heading, new LinearLayout.LayoutParams(-1, -2));
@@ -311,7 +316,7 @@ public final class MainActivity extends Activity {
         page = Page.SETUP;
         screen("REmote Watch");
         addStatus(getString(R.string.ui_choose_a_device_or_pair_a_tv));
-        fullButton(getString(R.string.ui_my_devices) + " (" + registry.devices().size() + ")", this::chooseDevice);
+        fullButton(getString(R.string.ui_my_tvs) + " (" + registry.devices().size() + ")", this::chooseDevice);
         fullButton(getString(R.string.ui_add_device), this::addDevice);
         fullButton(getString(R.string.diagnostics), this::showDebug);
     }
@@ -343,7 +348,7 @@ public final class MainActivity extends Activity {
         heading.setCompoundDrawablePadding(dp(3));
         heading.setPadding(dp(7), 0, dp(5), 0);
         heading.setBackground(surface(0xff10191f, 12));
-        heading.setContentDescription(device.name() + " · " + getString(R.string.ui_my_devices));
+        heading.setContentDescription(device.name() + " · " + getString(R.string.ui_my_tvs));
         heading.setOnClickListener(v -> { if (!busy) showDevicesCard(); });
         FrameLayout.LayoutParams top = new FrameLayout.LayoutParams(width, dp(22), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         top.topMargin = dp(4);
@@ -417,7 +422,15 @@ public final class MainActivity extends Activity {
         cardButton(second, getString(R.string.ui_my_tvs), this::showDevicesCard);
         cardButton(second, getString(R.string.ui_settings), this::showSettings);
         LinearLayout third = row();
-        cardButton(third, getString(R.string.ui_relay_playback), this::showRelayCard);
+        long age = relayAge();
+        long left = ongoingSnapshot != null && relayClient.paired(device.id())
+                && age <= PlaybackWire.MAX_ESTIMATE_MS && ongoingSnapshot.state == PlaybackWire.State.PLAYING
+                ? ongoingSnapshot.remaining(age) : -1;
+        String caption = left > 0 ? "Relay · ≈ " + playbackTime(left) : getString(R.string.ui_relay_playback);
+        cardButton(third, caption, this::showRelayCard);
+        Button relay = buttons.get(buttons.size() - 1);
+        relay.setTextColor(ACCENT);
+        relay.setBackground(surface(0xff17282b, 20));
     }
 
     private void cardButton(LinearLayout row, String title, Runnable click) {
@@ -715,44 +728,107 @@ public final class MainActivity extends Activity {
         if (busy || device == null) return;
         rotary.clear();
         page = Page.DEVICES;
-        screen("‹ " + getString(R.string.ui_my_devices));
+        screen("‹ " + getString(R.string.ui_my_tvs));
         for (DeviceStore.Device item : registry.devices()) {
-            fullButton((device.id().equals(item.id()) ? "● " : "") + item.name(),
-                    () -> selectDevice(item));
+            boolean active = device.id().equals(item.id());
+            String title = (active ? "●  " : "") + item.name() + "\n" + item.typeLabel();
+            Button tv = button(title, title + " · " + getString(R.string.hold_edit), active, () -> selectDevice(item));
+            tv.setTextSize(13);
+            tv.setCompoundDrawablesRelativeWithIntrinsicBounds(item.kind() == DeviceStore.Kind.FIRE_TV
+                    ? R.drawable.tv_fire : R.drawable.tv_google, 0, 0, 0);
+            tv.setCompoundDrawableTintList(ColorStateList.valueOf(active ? BG : ACCENT));
+            tv.setPadding(dp(9), 0, dp(7), 0);
+            tv.setMaxLines(2);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setOnLongClickListener(v -> { editTv(item); return true; });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(54));
+            lp.setMargins(dp(4), dp(3), dp(4), dp(3));
+            content.addView(tv, lp);
         }
         fullButton("+ " + getString(R.string.ui_add_device), this::addDevice);
         addStatus(statusMessage);
     }
 
-    /** Settings are separate from the remote; opening a card never requests Wi-Fi. */
+    private void editTv(DeviceStore.Device item) {
+        if (busy) return;
+        String[] actions = {getString(R.string.ui_rename_device), getString(R.string.move_up),
+                getString(R.string.move_down), getString(R.string.ui_forget_device)};
+        new AlertDialog.Builder(this).setTitle(item.name()).setItems(actions, (d, index) -> {
+            if (busy || page != Page.DEVICES) return;
+            if (index == 0) renameDevice(item);
+            else if (index == 3) confirmForgetDevice(item);
+            else run(getString(R.string.ui_my_tvs), () -> store.move(item.id(), index == 1 ? -1 : 1),
+                    state -> {
+                        registry = state;
+                        showDevicesCard();
+                        setStatus(getString(R.string.ui_ready));
+                    });
+        }).setNegativeButton(R.string.ui_cancel, null).show();
+    }
+
     private void showSettings() {
         if (busy || device == null) return;
         rotary.clear();
         page = Page.SETTINGS;
         screen("‹ " + getString(R.string.ui_settings));
-        addStatus(statusMessage);
-        fullButton(getString(R.string.ui_check_connection), this::checkConnection);
-        fullButton(getString(R.string.ui_manage_device), this::showDeviceSettings);
-        String ongoing = RemoteOngoing.enabled(this) && notificationsAllowed()
-                ? getString(R.string.ui_ongoing_activity) + " · " + getString(R.string.ui_on) : getString(R.string.ui_ongoing_activity) + " · " + getString(R.string.ui_off);
-        fullButton(ongoing, () -> { toggleOngoing(); showSettings(); });
-        fullButton(getString(R.string.ui_ongoing_timeout) + " · " + RemoteOngoing.idleMinutes(this) + " min", this::chooseOngoingTimeout);
-        fullButton(getString(R.string.ui_end_session_now), () -> {
-            RemoteOngoing.endSession(this);
-            clearOngoingPlayback();
-            setStatus(getString(R.string.ui_ongoing_session_ended));
-            showSettings();
-        });
-        boolean reversed = getPreferences(MODE_PRIVATE).getBoolean("reverse_rotary", false);
-        fullButton(reversed ? getString(R.string.ui_reverse_crown) + " · " + getString(R.string.ui_on) : getString(R.string.ui_reverse_crown) + " · " + getString(R.string.ui_off), () -> {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("reverse_rotary", !reversed).apply();
-            rotary.clear();
-            showSettings();
-        });
-        fullButton(getString(R.string.ui_gestures), this::showGestureSettings);
-        content.addView(preference(R.string.dial_haptics, "haptics", true));
-        content.addView(preference(R.string.dial_animation, "animations", true));
+        fullButton(device.name() + " · " + device.typeLabel(), () -> settingsGroup(Page.TV));
+        fullButton(getString(R.string.controls), () -> settingsGroup(Page.CONTROLS));
+        fullButton(getString(R.string.appearance), () -> settingsGroup(Page.APPEARANCE));
+        fullButton(getString(R.string.session), () -> settingsGroup(Page.SESSION));
         fullButton(getString(R.string.diagnostics), this::showDebug);
+        fullButton(getString(R.string.about), this::about);
+    }
+
+    private void about() {
+        String version = "";
+        try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
+        new AlertDialog.Builder(this).setTitle("REmote Watch")
+                .setMessage("v" + version + "\nstranno\ngithub.com/stranno/REmote-Watch")
+                .setPositiveButton(R.string.ui_close, null).show();
+    }
+
+    private void settingsGroup(Page group) {
+        if (busy || device == null) return;
+        page = group;
+        switch (group) {
+            case TV -> {
+                screen("‹ " + device.name());
+                addStatus(statusMessage);
+                fullButton(getString(R.string.ui_check_connection), this::checkConnection);
+                fullButton(getString(R.string.ui_manage_device), this::showDeviceSettings);
+            }
+            case CONTROLS -> {
+                screen("‹ " + getString(R.string.controls));
+                fullButton(getString(R.string.ui_gestures), this::showGestureSettings);
+                content.addView(preference(R.string.ui_reverse_crown, "reverse_rotary", false));
+                content.addView(preference(R.string.dial_haptics, "haptics", true));
+            }
+            case APPEARANCE -> {
+                screen("‹ " + getString(R.string.appearance));
+                content.addView(preference(R.string.dial_animation, "animations", true));
+                content.addView(preference(R.string.dial_latency, "latency", false));
+            }
+            case SESSION -> {
+                screen("‹ " + getString(R.string.session));
+                addStatus(statusMessage);
+                android.widget.Switch ongoing = new android.widget.Switch(this);
+                ongoing.setText(R.string.ui_ongoing_activity);
+                ongoing.setTextSize(13);
+                ongoing.setMinHeight(dp(44));
+                ongoing.setChecked(RemoteOngoing.enabled(this) && notificationsAllowed());
+                ongoing.setOnClickListener(v -> { toggleOngoing(); settingsGroup(Page.SESSION); });
+                content.addView(ongoing);
+                fullButton(getString(R.string.ui_ongoing_timeout) + " · " + RemoteOngoing.idleMinutes(this) + " min", this::chooseOngoingTimeout);
+                fullButton(getString(R.string.ui_end_session_now), () -> {
+                    RemoteOngoing.endSession(this);
+                    clearOngoingPlayback();
+                    setStatus(getString(R.string.ui_ongoing_session_ended));
+                });
+            }
+            default -> throw new IllegalArgumentException("Unknown settings group");
+        }
+        fullButton(getString(R.string.ui_back_to_settings), this::showSettings);
     }
 
     private void chooseOngoingTimeout() {
@@ -768,7 +844,7 @@ public final class MainActivity extends Activity {
                     dialog.dismiss();
                     RemoteOngoing.setIdleMinutes(this, values[index]);
                     refreshOngoing(false);
-                    showSettings();
+                    settingsGroup(Page.SESSION);
                 }).setNegativeButton(getString(R.string.ui_cancel), null).show();
     }
 
@@ -777,11 +853,7 @@ public final class MainActivity extends Activity {
         rotary.clear();
         page = Page.GESTURES;
         screen("‹ " + getString(R.string.ui_gestures));
-        boolean enabled = gesturesEnabled();
-        fullButton(enabled ? getString(R.string.ui_gestures) + " · " + getString(R.string.ui_on) : getString(R.string.ui_gestures) + " · " + getString(R.string.ui_off), () -> {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("gestures_enabled", !enabled).apply();
-            showGestureSettings();
-        });
+        content.addView(preference(R.string.ui_gestures, "gestures_enabled", true));
         content.addView(label(getString(R.string.ui_on_the_remote), 12, MUTED));
         gestureButton(CardSwipe.Binding.LEFT);
         gestureButton(CardSwipe.Binding.UP);
@@ -995,7 +1067,7 @@ public final class MainActivity extends Activity {
                         (dialog, i) -> {
                             if (busy || device != selected) return;
                             switch (i) {
-                                case 0 -> renameDevice();
+                                case 0 -> renameDevice(selected);
                                 case 1 -> askIp(selected.kind(), selected.name(), true);
                                 case 2 -> pairAtIp(selected.kind(), selected.ip(), selected.name());
                                 case 3 -> confirmForgetDevice(selected);
@@ -1018,10 +1090,10 @@ public final class MainActivity extends Activity {
         String[] labels = new String[choices.size() + 1];
         for (int i = 0; i < choices.size(); i++) {
             DeviceStore.Device d = choices.get(i);
-            labels[i] = (device != null && device.id().equals(d.id()) ? "● " : "") + d.label();
+            labels[i] = (device != null && device.id().equals(d.id()) ? "● " : "") + d.name() + " · " + d.typeLabel();
         }
         labels[choices.size()] = "+ " + getString(R.string.ui_add_device);
-        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_my_devices)).setItems(labels, (dialog, i) -> {
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_my_tvs)).setItems(labels, (dialog, i) -> {
             if (i == choices.size()) addDevice();
             else selectDevice(choices.get(i));
         }).setNegativeButton(getString(R.string.ui_cancel), null).show();
@@ -1046,8 +1118,7 @@ public final class MainActivity extends Activity {
                         }).setNegativeButton(getString(R.string.ui_cancel), null).show();
     }
 
-    private void renameDevice() {
-        DeviceStore.Device selected = device;
+    private void renameDevice(DeviceStore.Device selected) {
         if (selected == null) return;
         EditText name = new EditText(this);
         name.setSingleLine(true);
@@ -1737,7 +1808,7 @@ public final class MainActivity extends Activity {
         if (requestCode == REQUEST_NOTIFICATIONS) {
             refreshOngoing(false);
             if (!notificationsAllowed()) setStatus(getString(R.string.ui_allow_notifications_to_keep_the_remote_o));
-            if (page == Page.SETTINGS && !busy) showSettings();
+            if (page == Page.SESSION && !busy) settingsGroup(Page.SESSION);
         }
     }
 

@@ -147,6 +147,21 @@ public final class DeviceStore {
             GoogleTvIdentity.delete(d.id());
         return state;
     }
+    public synchronized State move(String id, int step) throws Exception {
+        State old = load();
+        List<Device> next = new ArrayList<>(old.devices());
+        for (int i = 0; i < next.size(); i++) {
+            if (!next.get(i).id().equals(id)) continue;
+            int destination = i + step;
+            if (destination < 0 || destination >= next.size()) return old;
+            Collections.swap(next, i, destination);
+            State result = new State(next, old.activeId());
+            write(result);
+            return result;
+        }
+        throw new IOException("Saved device not found.");
+    }
+
     public synchronized State select(String id) throws Exception {
         State state = load();
         for (Device d : state.devices()) if (d.id().equals(id)) {

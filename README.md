@@ -2,18 +2,18 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.13** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.14** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
 
-Tap the Cards (▦) sector to reach Media, Apps, My devices, Settings and Relay playback.
+Tap the Cards (▦) sector to reach Media, Apps, My TVs, Settings and Relay playback.
 The TV options key remains in Media. Return by tapping a page's heading.
-The device name opens My devices; the status strip opens Last status.
+The device name opens My TVs; the status strip opens Last status.
 Optional interior swipes on the remote: right-to-left for Media, up for
 Settings and down for My TVs. Left-to-right is never captured by REmote.
 On secondary pages, a leftward swipe returns to Remote by default; vertical
-swipes scroll lists. Settings > Gestures lets you turn all gestures off or
+swipes scroll lists. Settings > Controls > Gestures lets you turn all gestures off or
 assign each supported swipe to any card (or Disabled). The tap selector
 remains available regardless of gesture settings.
 These are in-app pages, not system-installed Wear Tiles.
@@ -185,3 +185,9 @@ The dot by the TV name indicates the last local operation (accent when idle,
 amber while busy, coral after failure). It is not a continuous connection test.
 Key vibration follows system haptics. Switch vibration and animations off in
 Settings. Turn on Show latency in Diagnostics to see individual send times.
+
+Hold a TV in My TVs to rename, move or forget it. Its platform is shown
+under its name. Reordering preserves the active TV. The Relay shortcut
+uses a recent playback estimate without making a network request.
+Settings groups TV management, Controls, Appearance, Session, Diagnostics
+and About. Touch the heading to return to the dial.
