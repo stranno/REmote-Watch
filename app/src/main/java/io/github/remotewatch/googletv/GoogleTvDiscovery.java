@@ -64,11 +64,23 @@ public final class GoogleTvDiscovery {
             if (remaining <= 0) break;
             AtomicReference<NsdServiceInfo> resolved = new AtomicReference<>();
             CountDownLatch done = new CountDownLatch(1);
-            nsd.resolveService(info, context.getMainExecutor(), new NsdManager.ResolveListener() {
+            NsdManager.ResolveListener listenerForService = new NsdManager.ResolveListener() {
                 @Override public void onResolveFailed(NsdServiceInfo s, int code) { done.countDown(); }
                 @Override public void onServiceResolved(NsdServiceInfo s) { resolved.set(s); done.countDown(); }
-            });
-            if (!done.await(Math.min(1800, remaining), TimeUnit.MILLISECONDS)) break;
+            };
+            nsd.resolveService(info, context.getMainExecutor(), listenerForService);
+            try {
+                if (!done.await(Math.min(1800, remaining), TimeUnit.MILLISECONDS)) {
+                    // Android 13 has no platform cancellation API. Avoid overlapping resolves there.
+                    if (Build.VERSION.SDK_INT < 34) break;
+                    continue;
+                }
+            } finally {
+                if (Build.VERSION.SDK_INT >= 34 && done.getCount() != 0) {
+                    try { nsd.stopServiceResolution(listenerForService); }
+                    catch (IllegalArgumentException alreadyFinished) { /* raced a callback */ }
+                }
+            }
             NsdServiceInfo s = resolved.get();
             if (s == null || s.getPort() != 6466) continue;
             List<InetAddress> addresses = new ArrayList<>();

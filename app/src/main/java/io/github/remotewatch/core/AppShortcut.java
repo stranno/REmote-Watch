@@ -27,6 +27,8 @@ public record AppShortcut(String label, String target) {
         try {
             URI uri = URI.create(value);
             String scheme = uri.getScheme();
+            if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                return uri.getHost() != null && !uri.getHost().isEmpty();
             return scheme != null && !uri.getRawSchemeSpecificPart().isEmpty() && allowedScheme(scheme);
         } catch (IllegalArgumentException e) { return false; }
     }

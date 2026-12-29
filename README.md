@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.6** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.8** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
@@ -18,7 +18,7 @@ assign each supported swipe to any card (or Disabled). The tap selector
 remains available regardless of gesture settings.
 These are in-app pages, not system-installed Wear Tiles.
 
-Rotate the bezel/crown on Remote or Media to adjust TV volume when advertised.
+Rotate the bezel/crown on Remote, Media or Relay playback to adjust TV volume when advertised.
 The first use checks support if unknown. Settings can reverse direction;
 other cards keep their usual list navigation. The bounded volume queue is
 dropped on inactivity, cancellation or failure, never replayed.
@@ -76,8 +76,11 @@ foreground service, wake lock or forced Wi-Fi state.
 
 **Ongoing activity** is enabled by default for a selected remote (allow
 notifications if asked). Wear OS can keep the remote visible or offer a
-watch-face shortcut to return to it. End the session using **Stop ongoing
-activity** or the notification's **End session** action. The resident
+watch-face shortcut to return to it. Use **Settings → End session now** or the
+notification's **End session** action. The default idle timeout is 15 minutes.
+Choose 1, 5, 10, 15, 30 or 60 minutes in **Settings → Ongoing timeout**.
+For known playing media, the estimate expires five minutes after the expected
+end, with a 24-hour limit per snapshot. The resident
 notification does not maintain the TV connection.
 
 Some Fire TV devices leave TCP 8080 closed until their local DIAL remote app

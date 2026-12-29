@@ -31,4 +31,12 @@ public class SsdpReplyTest {
         assertNull(SsdpReply.parse("192.168.1.136", "HTTP/1.1 200 OK\r\nLOCATION: http://192.168.1.136/\r\n"));
         assertNull(SsdpReply.parse("192.168.1.136", reply("http://192.168.1.136/").replace("200 OK", "404 Not Found")));
     }
+
+    @Test public void ignoresBodyAndRejectsConflictingLocations() {
+        String ip = "192.168.1.136";
+        String url = "http://" + ip + "/a";
+        String header = reply(url);
+        assertEquals("/a", SsdpReply.parse(ip, header + "Location: " + url + "b").location.getPath());
+        assertNull(SsdpReply.parse(ip, header.replace("Location:", "Location: " + url + "b\r\nLocation:")));
+    }
 }

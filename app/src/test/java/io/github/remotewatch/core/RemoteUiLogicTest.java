@@ -99,4 +99,11 @@ public final class RemoteUiLogicTest {
         assertEquals("market://launch?id=relay.app", AppShortcut.googleLink("market://launch?id=relay.app"));
         assertEquals("https://example.com/tv", AppShortcut.googleLink("https://example.com/tv"));
     }
+
+    @Test public void webShortcutsRequireAHost() {
+        for (String invalid : new String[]{"https:example.com", "http:/watch", "https:///no-host"})
+            assertFalse(invalid, AppShortcut.validTarget(invalid, true));
+        assertTrue(AppShortcut.validTarget("https://example.org/tv?q=1", true));
+        assertTrue(AppShortcut.validTarget("netflix://", true));
+    }
 }

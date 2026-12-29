@@ -8,9 +8,9 @@ import java.io.IOException;
 public interface RemoteBackend {
     String name();
     Set<RemoteKey> capabilities() throws Exception;
-    void press(RemoteKey key) throws Exception;
+    void press(RemoteKey key, CommandGuard guard) throws Exception;
     void ping() throws Exception;
-    default void launchApp(String target) throws Exception { throw new IOException("App launch is not supported."); }
+    default void launchApp(String target, CommandGuard guard) throws Exception { throw new IOException("App launch is not supported."); }
     default List<AppShortcut> listApps() throws Exception { throw new IOException("Installed apps are not available."); }
 
 }

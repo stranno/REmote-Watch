@@ -25,4 +25,12 @@ public final class FireAppCatalogTest {
     @Test public void bareArrayAlsoSupported() throws Exception {
         assertEquals("relay.app", FireTvBackend.parseApps("[{\"appId\":\"relay.app\"}]").get(0).target());
     }
+
+    @Test public void missingOrNonTextNamesUsePackageId() throws Exception {
+        List<AppShortcut> apps = FireTvBackend.parseApps("""
+                [{"appId":"org.example.tv","name":123},{"appId":"relay.app","name":null}]
+                """);
+        assertEquals(2, apps.size());
+        for (AppShortcut app : apps) assertEquals(app.target(), app.label());
+    }
 }

@@ -4,6 +4,7 @@ import io.github.remotewatch.core.Protocol;
 import io.github.remotewatch.core.AppShortcut;
 import io.github.remotewatch.core.RemoteBackend;
 import io.github.remotewatch.core.RemoteKey;
+import io.github.remotewatch.core.CommandGuard;
 import java.io.IOException;
 import java.util.EnumSet;
 import java.util.Set;
@@ -118,18 +119,18 @@ public final class FireTvBackend implements RemoteBackend {
                     || !item.optBoolean("isInstalled", true)) continue;
             String id = item.optString("appId", "");
             if (!AppShortcut.packageId(id) || !seen.add(id)) continue;
-            output.add(new AppShortcut(item.optString("name", id), id));
+            output.add(new AppShortcut(item.opt("name") instanceof String name ? name : id, id));
         }
         output.sort(Comparator.comparing(AppShortcut::label, String.CASE_INSENSITIVE_ORDER));
         return output;
     }
 
-    @Override public void launchApp(String target) throws Exception {
+    @Override public void launchApp(String target, CommandGuard guard) throws Exception {
         if (!AppShortcut.packageId(target)) throw new IOException("Use a Fire TV package ID.");
-        transport.request(device.ip(), device.fingerprint(), "POST", "/v1/FireTV/app/" + target, device.token(), null);
+        transport.command(guard, device.ip(), device.fingerprint(), "/v1/FireTV/app/" + target, device.token());
     }
 
-    @Override public void press(RemoteKey key) throws Exception {
-        transport.request(device.ip(), device.fingerprint(), "POST", Protocol.fireTvPath(key), device.token(), null);
+    @Override public void press(RemoteKey key, CommandGuard guard) throws Exception {
+        transport.command(guard, device.ip(), device.fingerprint(), Protocol.fireTvPath(key), device.token());
     }
 }

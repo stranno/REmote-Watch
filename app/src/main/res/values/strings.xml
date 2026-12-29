@@ -1,0 +1,7 @@
+<resources>
+    <string name="relay_end_unknown">End —</string>
+    <string name="relay_remaining_approx">≈ %1$s</string>
+    <string name="relay_clocks">Now %1$s · End %2$s</string>
+    <string name="relay_progress">%1$s / %2$s</string>
+    <string name="debug_wifi_lease">Keep Wi-Fi active (10 min)</string>
+</resources>

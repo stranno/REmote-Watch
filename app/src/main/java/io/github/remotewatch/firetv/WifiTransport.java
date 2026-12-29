@@ -1,6 +1,7 @@
 package io.github.remotewatch.firetv;
 
 import android.net.Network;
+import io.github.remotewatch.core.CommandGuard;
 import io.github.remotewatch.core.Diagnostics;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -123,13 +124,25 @@ final class WifiTransport {
 
     String request(String ip, String pin, String method, String path, String token, String body,
                    int maxResponse) throws Exception {
+        return request(ip, pin, method, path, token, body, maxResponse, CommandGuard.UNRESTRICTED);
+    }
+
+    void command(CommandGuard guard, String ip, String pin, String path, String token) throws Exception {
+        request(ip, pin, "POST", path, token, null, MAX_RESPONSE, guard);
+    }
+
+    private String request(String ip, String pin, String method, String path, String token, String body,
+                           int maxResponse, CommandGuard guard) throws Exception {
+        guard.check();
         if (!Protocol.privateIpv4(ip) || pin == null || !pin.matches("[A-F0-9]{64}"))
             throw new IOException("Invalid device or certificate pin.");
         Network network = session.acquire();
-        dial.ensureReady(network, ip);
+        guard.check();
+        dial.ensureReady(network, ip, guard);
+        guard.check();
         long started = Diagnostics.now();
         try {
-            String result = requestReady(network, ip, pin, method, path, token, body, maxResponse);
+            String result = requestReady(network, ip, pin, method, path, token, body, maxResponse, guard);
             dial.noteSuccess(network, ip);
             Diagnostics.event("HTTPS", "OK", Diagnostics.now() - started);
             return result;
@@ -141,7 +154,7 @@ final class WifiTransport {
     }
 
     private String requestReady(Network network, String ip, String pin, String method, String path,
-                                String token, String body, int maxResponse) throws Exception {
+                                String token, String body, int maxResponse, CommandGuard guard) throws Exception {
         HttpsURLConnection conn = (HttpsURLConnection) network.openConnection(
                 new URL("https://" + ip + ":8080" + path), Proxy.NO_PROXY);
         conn.setSSLSocketFactory(pinnedFactory(pin));
@@ -165,6 +178,7 @@ final class WifiTransport {
                 byte[] bytes = body == null ? new byte[0] : body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 conn.setDoOutput(true);
                 conn.setFixedLengthStreamingMode(bytes.length);
+                guard.check();
                 try (java.io.OutputStream out = conn.getOutputStream()) { out.write(bytes); }
             }
             int code = conn.getResponseCode();

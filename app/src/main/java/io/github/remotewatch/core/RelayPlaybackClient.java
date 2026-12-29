@@ -90,7 +90,7 @@ public final class RelayPlaybackClient {
     /** The caller must visually compare the fingerprint before submitting the PIN. */
     public void pair(String id, String ip, String fingerprint, String pin) throws Exception {
         if (!PlaybackWire.isToken(fingerprint) || !PlaybackWire.isPin(pin)) throw new IOException("Invalid pair information");
-        String response = exchange(ip, fingerprint, PlaybackWire.pair(pin));
+        String response = exchange(ip, fingerprint, PlaybackWire.pair(pin), CommandGuard.UNRESTRICTED);
         String[] f = PlaybackWire.fields(response);
         if (f.length == 3 && "ERR".equals(f[1])) throw new IOException("Relay: " + PlaybackWire.safeError(f[2]));
         if (f.length != 3 || !"TOKEN".equals(f[1]) || !PlaybackWire.isToken(f[2]))
@@ -98,14 +98,17 @@ public final class RelayPlaybackClient {
         save(id, fingerprint, f[2]);
     }
 
-    public PlaybackWire.Snapshot request(String id, String ip, String verb, String session, long chapter) throws Exception {
+    public PlaybackWire.Snapshot request(String id, String ip, String verb, String session, long chapter,
+                                         CommandGuard guard) throws Exception {
         String[] credential = load(id);
-        String response = exchange(ip, credential[0], PlaybackWire.command(verb, credential[1], session, chapter));
+        String response = exchange(ip, credential[0], PlaybackWire.command(verb, credential[1], session, chapter), guard);
         return PlaybackWire.snapshot(response);
     }
 
-    private String exchange(String ip, String pin, String request) throws Exception {
+    private String exchange(String ip, String pin, String request, CommandGuard guard) throws Exception {
+        guard.check();
         try (SSLSocket socket = connect(ip, pin)) {
+            guard.check();
             PlaybackWire.write(socket.getOutputStream(), request);
             return PlaybackWire.read(socket.getInputStream());
         }

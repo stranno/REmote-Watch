@@ -5,6 +5,7 @@ import io.github.remotewatch.core.Diagnostics;
 import io.github.remotewatch.core.AppShortcut;
 import io.github.remotewatch.core.RemoteBackend;
 import io.github.remotewatch.core.RemoteKey;
+import io.github.remotewatch.core.CommandGuard;
 import io.github.remotewatch.firetv.DeviceStore;
 import io.github.remotewatch.firetv.WifiSession;
 import java.io.IOException;
@@ -42,16 +43,18 @@ public final class GoogleTvBackend implements RemoteBackend {
             keys.addAll(EnumSet.of(RemoteKey.VOLUME_UP, RemoteKey.VOLUME_DOWN, RemoteKey.MUTE));
         return keys;
     }
-    @Override public void press(RemoteKey key) throws Exception {
+    @Override public void press(RemoteKey key, CommandGuard guard) throws Exception {
+        guard.check();
         Session s = connected();
         if ((s.features & GoogleTvWire.VOLUME) == 0 &&
                 (key == RemoteKey.VOLUME_UP || key == RemoteKey.VOLUME_DOWN || key == RemoteKey.MUTE))
             throw new IOException("TV does not advertise volume control.");
         // Never replay an input after an ambiguous write failure.
-        try { s.send(GoogleTvWire.press(key)); }
+        try { s.send(GoogleTvWire.press(key), guard); }
         catch (IOException e) { s.close(); throw e; }
     }
-    @Override public void launchApp(String target) throws Exception {
+    @Override public void launchApp(String target, CommandGuard guard) throws Exception {
+        guard.check();
         if (!AppShortcut.validTarget(target, true)) throw new IOException("Invalid app ID or link.");
         Session s = connected();
         if ((s.features & GoogleTvWire.APP_LINK) == 0) throw new IOException("TV does not advertise app launch.");
@@ -60,7 +63,7 @@ public final class GoogleTvBackend implements RemoteBackend {
         long start = Diagnostics.now();
         try {
             Diagnostics.event("GTV_APP", AppShortcut.packageId(target) ? "PLAY_HTTPS" : "DEEP_LINK", -1);
-            try { s.send(GoogleTvWire.launchApp(target)); }
+            try { s.send(GoogleTvWire.launchApp(target), guard); }
             catch (IOException e) { s.close(); throw e; }
             // There is no positive app-open acknowledgement in Remote v2.
             // A short bounded observation catches explicit remote errors without retrying.
@@ -140,7 +143,11 @@ public final class GoogleTvBackend implements RemoteBackend {
         Session(Network network, SSLSocket socket) { this.network = network; this.socket = socket; }
         boolean ready() { return !shutdown.isClosed() && remoteStarted && (features & GoogleTvWire.KEY) != 0; }
         void send(byte[] payload) throws IOException {
+            send(payload, CommandGuard.UNRESTRICTED);
+        }
+        void send(byte[] payload, CommandGuard guard) throws IOException {
             synchronized (outputLock) {
+                guard.check();
                 if (shutdown.isClosed()) throw new IOException("Google TV connection closed. Retry.");
                 GoogleTvWire.sendFrame(socket.getOutputStream(), payload);
             }

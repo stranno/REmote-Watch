@@ -114,7 +114,7 @@ public final class MainActivity extends Activity {
     private boolean debugWifi;
     private long debugWifiUntil;
     private final Runnable wifiIdleRelease = () -> {
-        if (this.activityStarted && this.interactive && !busy && !debugWifi && wifi != null && this.pendingGooglePair == null) {
+        if (wifi != null && canReleaseIdleWifi()) {
             closeGoogleRemote();
             wifi.releaseIdle();
         }
@@ -415,7 +415,7 @@ public final class MainActivity extends Activity {
         relayLeft = label("—", 29, ACCENT);
         relayLeft.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         content.addView(relayLeft, new LinearLayout.LayoutParams(-1, -2));
-        relayEnd = label("End —", 13, Color.WHITE);
+        relayEnd = label(getString(R.string.relay_end_unknown), 13, Color.WHITE);
         content.addView(relayEnd, new LinearLayout.LayoutParams(-1, -2));
         relayProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         relayProgress.setMax(1000);
@@ -458,28 +458,31 @@ public final class MainActivity extends Activity {
         boolean paired = device != null && relayClient.paired(device.id());
         if (value == null) {
             relayLeft.setText("—");
-            relayEnd.setText("End —");
+            relayEnd.setText(R.string.relay_end_unknown);
             relayPosition.setText("— / —");
             relayProgress.setProgress(0);
         } else {
             long remaining = value.remaining(age);
             long position = value.estimate(age);
-            relayLeft.setText((!fresh && remaining >= 0 ? "≈ " : "") + playbackTime(remaining));
+            String left = playbackTime(remaining);
+            relayLeft.setText(!fresh && remaining >= 0 ? getString(R.string.relay_remaining_approx, left) : left);
             String now = android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date());
             String end = remaining >= 0 && value.state == PlaybackWire.State.PLAYING && fresh
                     ? "≈ " + android.text.format.DateFormat.getTimeFormat(this)
                     .format(new java.util.Date(System.currentTimeMillis() + remaining)) : "—";
-            relayEnd.setText("Now " + now + " · End " + end);
-            relayPosition.setText(playbackTime(position) + " / " + playbackTime(value.durationMs));
+            relayEnd.setText(getString(R.string.relay_clocks, now, end));
+            relayPosition.setText(getString(R.string.relay_progress, playbackTime(position), playbackTime(value.durationMs)));
             relayProgress.setProgress(value.durationMs > 0 ? (int)Math.min(1000,
                     position * 1000 / value.durationMs) : 0);
         }
         if (status != null) status.setText(!relayNotice.isEmpty() ? relayNotice : !fresh ? "Snapshot stale · refresh" :
                 value.state.name() + " · " + (age / 1000) + " s ago");
         relayToggle.setText(value != null && value.playWhenReady ? "Pause" : "Play");
+        relayToggle.setContentDescription(relayToggle.getText() + " Relay");
         relayToggle.setEnabled(fresh && !relayInFlight && !busy);
         int count = value == null ? 0 : value.chapters().length;
         relayChapters.setText(count == 0 ? "Chapters · —" : "Chapters (" + count + ")");
+        relayChapters.setContentDescription(relayChapters.getText());
         relayChapters.setEnabled(fresh && count > 0 && value.seekable && !relayInFlight && !busy);
         relayRefresh.setEnabled(paired && !relayInFlight && !busy);
     }
@@ -508,7 +511,8 @@ public final class MainActivity extends Activity {
             String errorText = null;
             try {
                 if (generation != relayGeneration || epoch != visibilityEpoch) throw new java.io.IOException("Inactive");
-                result = relayClient.request(selected.id(), selected.ip(), verb, session, chapter);
+                result = relayClient.request(selected.id(), selected.ip(), verb, session, chapter,
+                        () -> generation == relayGeneration && epoch == visibilityEpoch);
                 Diagnostics.event("RELAY_PLAYBACK", verb + "_OK", Diagnostics.now() - started);
             } catch (Exception error) {
                 Diagnostics.failure("RELAY_PLAYBACK", error, started);
@@ -543,8 +547,7 @@ public final class MainActivity extends Activity {
                     relaySnapshot = null;
                     idleHandler.removeCallbacks(relayTick);
                     // Do not repeatedly wake Wi-Fi when the TV is not playing or is unreachable.
-                    ongoingSnapshot = null;
-                    ongoingLease.clearPlayback();
+                    clearOngoingPlayback();
                     refreshOngoing(false);
                 }
                 renderRelayCard();
@@ -607,6 +610,7 @@ public final class MainActivity extends Activity {
         form.setPadding(dp(8), dp(4), dp(8), dp(4));
         form.addView(label("Compare with TV:\n" + PlaybackWire.fingerprintDisplay(fingerprint), 13, ACCENT));
         EditText code = new EditText(this);
+        protectPairingCode(code);
         code.setSingleLine(true); code.setHint("TV PIN");
         code.setInputType(InputType.TYPE_CLASS_NUMBER);
         code.setFilters(new android.text.InputFilter[]{ new android.text.InputFilter.LengthFilter(6) });
@@ -620,6 +624,8 @@ public final class MainActivity extends Activity {
             dialog.dismiss();
             run("Pairing Relay…", () -> { relayClient.pair(selected.id(), selected.ip(), fingerprint, pin); return true; },
                     ignored -> {
+                        clearOngoingPlayback();
+                        refreshOngoing(false);
                         showRelayCard();
                         relayNotice = "Paired · start playback";
                         idleHandler.removeCallbacks(relayPoll);
@@ -638,6 +644,7 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Forget", (dialog, which) -> {
                     if (device != selected || !relayCardActive()) return;
                     relayClient.forget(selected.id());
+                    clearOngoingPlayback();
                     refreshOngoing(false);
                     showRelayCard();
                 }).show();
@@ -693,8 +700,7 @@ public final class MainActivity extends Activity {
         fullButton("Ongoing timeout · " + RemoteOngoing.idleMinutes(this) + " min", this::chooseOngoingTimeout);
         fullButton("End session now", () -> {
             RemoteOngoing.endSession(this);
-            ongoingSnapshot = null;
-            ongoingLease.clearPlayback();
+            clearOngoingPlayback();
             setStatus("Ongoing session ended");
             showSettings();
         });
@@ -931,8 +937,9 @@ public final class MainActivity extends Activity {
         RemoteBackend target = backend;
         String launchTarget = AppShortcut.launchTarget(app.target(),
                 target instanceof GoogleTvBackend && relayIdLaunch(device));
+        long epoch = visibilityEpoch;
         run("Launching " + app.label() + "…", () -> {
-            target.launchApp(launchTarget);
+            target.launchApp(launchTarget, () -> epoch == visibilityEpoch);
             Diagnostics.event("APP_LAUNCH", "SENT", -1);
             return true;
         }, ignored -> setStatus(target instanceof GoogleTvBackend
@@ -1040,8 +1047,7 @@ public final class MainActivity extends Activity {
             device = null;
             backend = null;
             keys = FireTvBackend.basicKeys();
-            ongoingSnapshot = null;
-            ongoingLease.clearPlayback();
+            clearOngoingPlayback();
             RemoteOngoing.cancel(this);
             showSetup();
             return;
@@ -1088,7 +1094,7 @@ public final class MainActivity extends Activity {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(9), dp(2), dp(9), dp(4));
         CheckBox lease = new CheckBox(this);
-        lease.setText("Keep Wi-Fi active (10 min)");
+        lease.setText(R.string.debug_wifi_lease);
         lease.setTextSize(12);
         lease.setTextColor(Color.WHITE);
         lease.setChecked(debugWifi);
@@ -1257,11 +1263,20 @@ public final class MainActivity extends Activity {
                 }, ignored -> askPin(ip, fingerprint, name))).show();
     }
 
+    private static void protectPairingCode(EditText field) {
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setSaveEnabled(false);
+        field.setImeOptions(field.getImeOptions() | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+    }
+
     private void askPin(String ip, String fingerprint, String name) {
         setStatus("Read PIN from your TV.");
         EditText pin = new EditText(this);
         pin.setSingleLine(true);
-        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        // Single-use code displayed on Fire TV. Keep digits masked without requesting an account password.
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER);
+        pin.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+        protectPairingCode(pin);
         pin.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4)});
         pin.setHint("0000");
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("TV PIN")
@@ -1285,6 +1300,7 @@ public final class MainActivity extends Activity {
         idleHandler.postDelayed(googlePairExpiry, 90_000L);
         setStatus("Read the six-character code from your TV.");
         EditText code = new EditText(this);
+        protectPairingCode(code);
         code.setSingleLine(true);
         code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -1335,9 +1351,8 @@ public final class MainActivity extends Activity {
     private void activate(DeviceStore.Device paired) {
         resetRotary();
         closeGoogleRemote();
-        if (device == null || !device.id().equals(paired.id())) {
-            ongoingSnapshot = null;
-            ongoingLease.clearPlayback();
+        if (device == null || !device.id().equals(paired.id()) || !device.ip().equals(paired.ip())) {
+            clearOngoingPlayback();
             ongoingLease.touch(SystemClock.elapsedRealtime());
         }
         device = paired;
@@ -1398,7 +1413,7 @@ public final class MainActivity extends Activity {
             boolean ok = false;
             long elapsed;
             try {
-                target.press(key);
+                target.press(key, () -> epoch == visibilityEpoch);
                 ok = true;
                 elapsed = Diagnostics.now() - start;
             } finally {
@@ -1460,13 +1475,14 @@ public final class MainActivity extends Activity {
         long epoch = visibilityEpoch;
         rotaryInFlight = true;
         run(step > 0 ? "Volume +" : "Volume −", () -> {
+            if (epoch != visibilityEpoch) throw new java.io.IOException("Screen inactive.");
             Set<RemoteKey> learned = probe ? target.capabilities() : null;
             if (learned != null && !learned.contains(key)) return new VolumeResult(false, learned);
             if (epoch != visibilityEpoch) throw new java.io.IOException("Screen inactive.");
             long start = Diagnostics.now();
             boolean ok = false;
             try {
-                target.press(key);
+                target.press(key, () -> epoch == visibilityEpoch);
                 ok = true;
                 return new VolumeResult(true, learned);
             } finally {
@@ -1492,6 +1508,7 @@ public final class MainActivity extends Activity {
         busy = value;
         if (dial != null) dial.setEnabled(!value);
         for (Button button : buttons) button.setEnabled(!value);
+        if (page == Page.RELAY && !value) renderRelayCard();
     }
 
     private <T> void run(String message, Callable<T> operation, Consumer<T> success) {
@@ -1546,17 +1563,20 @@ public final class MainActivity extends Activity {
                     if (isFinishing() || isDestroyed()) return;
                     setBusy(false);
                     resetRotary();
-                    setStatus(error);
+                    setStatus(epoch == visibilityEpoch ? error : "Ready · try again");
                     scheduleIdleRelease();
                 });
             }
         });
     }
 
+    private boolean canReleaseIdleWifi() {
+        return activityStarted && interactive && !busy && !relayInFlight && !debugWifi && pendingGooglePair == null;
+    }
+
     private void scheduleIdleRelease() {
         idleHandler.removeCallbacks(wifiIdleRelease);
-        if (activityStarted && interactive && !busy && !debugWifi && pendingGooglePair == null
-                && wifi.hasLease()) idleHandler.postDelayed(wifiIdleRelease, WIFI_IDLE_MS);
+        if (canReleaseIdleWifi() && wifi.hasLease()) idleHandler.postDelayed(wifiIdleRelease, WIFI_IDLE_MS);
     }
 
     private boolean isScreenInteractive() {
@@ -1602,16 +1622,23 @@ public final class MainActivity extends Activity {
     private void ongoingInteraction() {
         if (!activityStarted || !interactive || !relayResumed) return;
         long now = SystemClock.elapsedRealtime();
+        // An expired session must not revive an old paused state on the first new touch.
+        if (ongoingSnapshot != null && ongoingLease.timeout(now, RemoteOngoing.idleMinutes(this)) == 0)
+            clearOngoingPlayback();
         ongoingLease.touch(now);
         boolean ended = RemoteOngoing.sessionEnded(this);
         if (ended) {
             // An explicit new input starts a new session, never a playback poll.
-            ongoingSnapshot = null;
-            ongoingLease.clearPlayback();
+            clearOngoingPlayback();
             RemoteOngoing.beginSession(this);
         }
         // Avoid notification churn during a burst of touches/crown steps.
         if (ended || ongoingPublishedAt < 0 || now - ongoingPublishedAt >= 2000) refreshOngoing(false);
+    }
+
+    private void clearOngoingPlayback() {
+        ongoingSnapshot = null;
+        ongoingLease.clearPlayback();
     }
 
     private void refreshOngoing(boolean mayAsk) {

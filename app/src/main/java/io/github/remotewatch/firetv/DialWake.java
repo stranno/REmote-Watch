@@ -1,6 +1,7 @@
 package io.github.remotewatch.firetv;
 
 import android.net.Network;
+import io.github.remotewatch.core.CommandGuard;
 import io.github.remotewatch.core.Diagnostics;
 import android.os.SystemClock;
 import io.github.remotewatch.core.Protocol;
@@ -69,6 +70,10 @@ final class DialWake {
 
     /** Called only by the remote worker, not by the UI or a polling service. */
     void ensureReady(Network network, String ip) throws Exception {
+        ensureReady(network, ip, CommandGuard.UNRESTRICTED);
+    }
+
+    void ensureReady(Network network, String ip, CommandGuard guard) throws Exception {
         if (!Protocol.privateIpv4(ip)) throw new IOException("Private IPv4 required.");
         long now = SystemClock.elapsedRealtime();
         if (!forceWake && network.equals(lastNetwork) && ip.equals(lastIp)
@@ -82,6 +87,7 @@ final class DialWake {
 
         // Reproduces the PC diagnostic: DIAL POST -> wait for TCP 8080.
         lastNetwork = null;
+        guard.check();
         long activation = Diagnostics.now();
         try {
             activate(network, ip);
@@ -92,6 +98,7 @@ final class DialWake {
         }
         long deadline = SystemClock.elapsedRealtime() + WAIT_MS;
         while (true) {
+            guard.check();
             long remaining = deadline - SystemClock.elapsedRealtime();
             if (remaining <= 0) break;
             if (probe(network, ip, (int) Math.min(PROBE_MS, remaining))) {
