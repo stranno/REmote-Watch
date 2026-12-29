@@ -39,6 +39,21 @@ public final class ShortcutStore {
         values.add(shortcut);
         return save(id, values);
     }
+    public boolean edit(String id, String previous, AppShortcut replacement, int step) {
+        List<AppShortcut> values = load(id);
+        int index = -1;
+        for (int i = 0; i < values.size(); i++) {
+            String target = values.get(i).target();
+            if (previous.equals(target)) index = i;
+            else if (replacement.target().equals(target)) return false;
+        }
+        if (index < 0) return false;
+        values.set(index, replacement);
+        int next = index + step;
+        if (next >= 0 && next < values.size()) java.util.Collections.swap(values, index, next);
+        return save(id, values);
+    }
+
     public void unpin(String id, String target) {
         List<AppShortcut> values = load(id);
         values.removeIf(item -> item.target().equals(target));

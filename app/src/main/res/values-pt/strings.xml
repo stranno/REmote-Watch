@@ -202,4 +202,13 @@
     <string name="move_up">Mover para cima</string>
     <string name="move_down">Mover para baixo</string>
     <string name="hold_edit">Mantenha para editar</string>
+    <string name="accent_color">Cor de destaque</string>
+    <string name="accent_teal">Turquesa</string>
+    <string name="accent_blue">Azul</string>
+    <string name="accent_purple">Violeta</string>
+    <string name="accent_orange">Laranja</string>
+    <string name="accent_red">Vermelho</string>
+    <string name="accent_white">Branco</string>
+    <string name="edit_favorite">Editar favorito</string>
+    <string name="favorite_conflict">Erro ao guardar. Verifique os duplicados.</string>
 </resources>

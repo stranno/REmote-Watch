@@ -68,7 +68,10 @@ import javax.net.ssl.SSLHandshakeException;
 public final class MainActivity extends Activity {
     private static final int BG = Color.BLACK;
     private static final int PANEL = Color.rgb(37, 45, 54);
-    private static final int ACCENT = Color.rgb(120, 216, 197);
+    private static final int[] COLORS = {0xff78d8c5, 0xff79beff, 0xffc19bff, 0xffffb366, 0xffff7e82, Color.WHITE};
+    private static final int[] COLOR_NAMES = {R.string.accent_teal, R.string.accent_blue, R.string.accent_purple,
+            R.string.accent_orange, R.string.accent_red, R.string.accent_white};
+    private int accent;
     private static final int MUTED = Color.rgb(167, 181, 190);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ArrayList<Button> buttons = new ArrayList<>();
@@ -163,6 +166,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
+        accent = getPreferences(MODE_PRIVATE).getInt("accent", COLORS[0]);
         Diagnostics.enable(getPreferences(MODE_PRIVATE).getBoolean("dbg", true));
         Diagnostics.event("APP", "START", -1);
         RemoteOngoing.beginSession(this);
@@ -210,7 +214,7 @@ public final class MainActivity extends Activity {
             content.setAlpha(.65f);
             content.animate().alpha(1f).setDuration(135).start();
         }
-        TextView heading = label(title, 14, ACCENT);
+        TextView heading = label(title, 14, accent);
         heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         content.addView(heading, new LinearLayout.LayoutParams(-1, -2));
         if (page != Page.SETUP) {
@@ -247,7 +251,7 @@ public final class MainActivity extends Activity {
 
     private void updateDialStatus() {
         if (page != Page.REMOTE || activityDot == null || status == null) return;
-        activityDot.setColor(busy ? 0xffffc369 : operationFailed ? 0xffff887e : ACCENT);
+        activityDot.setColor(busy ? 0xffffc369 : operationFailed ? 0xffff887e : accent);
         status.setVisibility(status.length() == 0 ? View.GONE : View.VISIBLE);
         status.setTextColor(operationFailed ? 0xffffaaa2 : MUTED);
     }
@@ -268,7 +272,7 @@ public final class MainActivity extends Activity {
         GradientDrawable background = new GradientDrawable();
         background.setColor(fill);
         background.setCornerRadius(dp(radius));
-        return new RippleDrawable(ColorStateList.valueOf(0x4478D8C5), background, null);
+        return new RippleDrawable(ColorStateList.valueOf((accent & 0x00ffffff) | 0x44000000), background, null);
     }
 
     private Button button(String text, String description, boolean primary, Runnable click) {
@@ -283,7 +287,7 @@ public final class MainActivity extends Activity {
         b.setMinimumWidth(0);
         b.setMinHeight(0);
         b.setMinimumHeight(0);
-        b.setBackground(surface(primary ? ACCENT : PANEL, 18));
+        b.setBackground(surface(primary ? accent : PANEL, 18));
         b.setOnClickListener(v -> click.run());
         b.setEnabled(!busy);
         buttons.add(b);
@@ -329,7 +333,7 @@ public final class MainActivity extends Activity {
         content = null;
         CardHost host = cardHost(true);
         host.setBackgroundColor(BG);
-        dial = new RemoteDial(this, keys, this::send, this::showCards, ACCENT,
+        dial = new RemoteDial(this, keys, this::send, this::showCards, accent,
                 option("haptics", true), option("animations", true));
         dial.setEnabled(!busy);
         host.addView(dial, new FrameLayout.LayoutParams(-1, -1));
@@ -337,7 +341,7 @@ public final class MainActivity extends Activity {
         // Two compact overlays at the extreme north/south, leaving the full ring interactive.
         int width = Math.min(getResources().getDisplayMetrics().widthPixels,
                 getResources().getDisplayMetrics().heightPixels) * 55 / 100;
-        TextView heading = label(device.name() + " ▾", 12, ACCENT);
+        TextView heading = label(device.name() + " ▾", 12, accent);
         heading.setSingleLine(true);
         heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setPadding(dp(3), 0, dp(3), 0);
@@ -429,7 +433,7 @@ public final class MainActivity extends Activity {
         String caption = left > 0 ? "Relay · ≈ " + playbackTime(left) : getString(R.string.ui_relay_playback);
         cardButton(third, caption, this::showRelayCard);
         Button relay = buttons.get(buttons.size() - 1);
-        relay.setTextColor(ACCENT);
+        relay.setTextColor(accent);
         relay.setBackground(surface(0xff17282b, 20));
     }
 
@@ -462,14 +466,14 @@ public final class MainActivity extends Activity {
         screen("‹ " + "Relay");
         boolean paired = relayClient.paired(device.id());
         content.addView(label(getString(R.string.ui_time_remaining), 11, MUTED));
-        relayLeft = label("—", 29, ACCENT);
+        relayLeft = label("—", 29, accent);
         relayLeft.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         content.addView(relayLeft, new LinearLayout.LayoutParams(-1, -2));
         relayEnd = label(getString(R.string.relay_end_unknown), 13, Color.WHITE);
         content.addView(relayEnd, new LinearLayout.LayoutParams(-1, -2));
         relayProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         relayProgress.setMax(1000);
-        relayProgress.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        relayProgress.setProgressTintList(ColorStateList.valueOf(accent));
         LinearLayout.LayoutParams bar = new LinearLayout.LayoutParams(-1, dp(7));
         bar.setMargins(dp(10), dp(6), dp(10), dp(2));
         content.addView(relayProgress, bar);
@@ -658,7 +662,7 @@ public final class MainActivity extends Activity {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(8), dp(4), dp(8), dp(4));
-        form.addView(label(getString(R.string.ui_compare_with_tv) + "\n" + PlaybackWire.fingerprintDisplay(fingerprint), 13, ACCENT));
+        form.addView(label(getString(R.string.ui_compare_with_tv) + "\n" + PlaybackWire.fingerprintDisplay(fingerprint), 13, accent));
         EditText code = new EditText(this);
         protectPairingCode(code);
         code.setSingleLine(true); code.setHint(getString(R.string.ui_tv_pin));
@@ -736,7 +740,7 @@ public final class MainActivity extends Activity {
             tv.setTextSize(13);
             tv.setCompoundDrawablesRelativeWithIntrinsicBounds(item.kind() == DeviceStore.Kind.FIRE_TV
                     ? R.drawable.tv_fire : R.drawable.tv_google, 0, 0, 0);
-            tv.setCompoundDrawableTintList(ColorStateList.valueOf(active ? BG : ACCENT));
+            tv.setCompoundDrawableTintList(ColorStateList.valueOf(active ? BG : accent));
             tv.setPadding(dp(9), 0, dp(7), 0);
             tv.setMaxLines(2);
             tv.setEllipsize(TextUtils.TruncateAt.END);
@@ -806,6 +810,7 @@ public final class MainActivity extends Activity {
             }
             case APPEARANCE -> {
                 screen("‹ " + getString(R.string.appearance));
+                fullButton(getString(R.string.accent_color), this::chooseColor);
                 content.addView(preference(R.string.dial_animation, "animations", true));
                 content.addView(preference(R.string.dial_latency, "latency", false));
             }
@@ -829,6 +834,30 @@ public final class MainActivity extends Activity {
             default -> throw new IllegalArgumentException("Unknown settings group");
         }
         fullButton(getString(R.string.ui_back_to_settings), this::showSettings);
+    }
+
+    private void chooseColor() {
+        LinearLayout palette = new LinearLayout(this);
+        palette.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(palette);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.accent_color)
+                .setView(scroll).setNegativeButton(R.string.ui_cancel, null).create();
+        for (int i = 0; i < COLORS.length; i++) {
+            int color = COLORS[i];
+            Button sample = new Button(this);
+            sample.setAllCaps(false);
+            sample.setText((color == accent ? "✓ " : "") + getString(COLOR_NAMES[i]));
+            sample.setTextColor(color);
+            sample.setOnClickListener(v -> {
+                accent = color;
+                getPreferences(MODE_PRIVATE).edit().putInt("accent", color).apply();
+                dialog.dismiss();
+                settingsGroup(Page.APPEARANCE);
+            });
+            palette.addView(sample);
+        }
+        dialog.show();
     }
 
     private void chooseOngoingTimeout() {
@@ -889,14 +918,11 @@ public final class MainActivity extends Activity {
         screen("‹ " + getString(R.string.ui_apps));
         addStatus(statusMessage);
         List<AppShortcut> saved = shortcuts.load(device.id());
-        for (AppShortcut app : saved) {
-            fullButton(app.label(), () -> launchShortcut(app));
-            Button button = buttons.get(buttons.size() - 1);
-            button.setOnLongClickListener(v -> {
-                if (!busy && device != null) confirmUnpin(app);
-                return true;
-            });
-            button.setContentDescription(getString(R.string.ui_launch) + " " + app.label() + " · " + getString(R.string.ui_long_press_to_unpin));
+        for (int i = 0; i < saved.size(); i += 2) {
+            LinearLayout pair = row();
+            favorite(pair, saved.get(i));
+            if (i + 1 < saved.size()) favorite(pair, saved.get(i + 1));
+            else pair.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         }
         if (device.kind() == DeviceStore.Kind.FIRE_TV)
             fullButton(getString(R.string.ui_browse_installed_apps), this::browseApps);
@@ -905,6 +931,35 @@ public final class MainActivity extends Activity {
                     this::toggleRelayIdLaunch);
         fullButton(device.kind() == DeviceStore.Kind.GOOGLE_TV ? getString(R.string.ui_pin_id_link) : getString(R.string.ui_pin_app_by_id), this::addShortcut);
         if (!saved.isEmpty()) fullButton(getString(R.string.ui_manage_pinned_apps), this::manageShortcuts);
+    }
+
+    private void favorite(LinearLayout pair, AppShortcut app) {
+        Button tile = button(app.label(), getString(R.string.ui_launch) + " " + app.label()
+                + " · " + getString(R.string.hold_edit), false, () -> launchShortcut(app));
+        tile.setTextSize(12);
+        tile.setMaxLines(2);
+        tile.setEllipsize(TextUtils.TruncateAt.END);
+        tile.setPadding(dp(3), dp(6), dp(3), dp(4));
+        tile.setCompoundDrawables(null, new io.github.remotewatch.ui.AppBadge(app, dp(23), accent), null, null);
+        tile.setCompoundDrawablePadding(dp(2));
+        tile.setOnLongClickListener(v -> { editFavorite(app); return true; });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(69), 1f);
+        lp.setMargins(dp(2), dp(3), dp(2), dp(3));
+        pair.addView(tile, lp);
+    }
+
+    private void editFavorite(AppShortcut app) {
+        DeviceStore.Device owner = device;
+        if (owner == null || busy) return;
+        String[] actions = {getString(R.string.edit_favorite), getString(R.string.move_up),
+                getString(R.string.move_down), getString(R.string.ui_unpin)};
+        new AlertDialog.Builder(this).setTitle(app.label()).setItems(actions, (d, index) -> {
+            if (busy || device != owner) return;
+            if (index == 0) enterShortcut(app);
+            else if (index == 3) confirmUnpin(app);
+            else if (shortcuts.edit(owner.id(), app.target(), app, index == 1 ? -1 : 1)) showAppsCard();
+            else setStatus(getString(R.string.ui_could_not_update_remote_retry));
+        }).setNegativeButton(R.string.ui_cancel, null).show();
     }
 
     private void browseApps() {
@@ -979,12 +1034,12 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(getString(R.string.ui_pin_an_app))
                 .setItems(labels, (dialog, i) -> {
                     if (device != selected || busy) return;
-                    if (i == 0) enterShortcut();
+                    if (i == 0) enterShortcut(null);
                     else pinShortcut(presets.get(i - 1));
                 }).setNegativeButton(getString(R.string.ui_cancel), null).show();
     }
 
-    private void enterShortcut() {
+    private void enterShortcut(AppShortcut previous) {
         DeviceStore.Device selected = device;
         if (selected == null) return;
         boolean google = selected.kind() == DeviceStore.Kind.GOOGLE_TV;
@@ -1002,15 +1057,24 @@ public final class MainActivity extends Activity {
         target.setHint(google ? getString(R.string.ui_package_id_or_app_link) : getString(R.string.ui_package_id));
         target.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(512)});
         form.addView(target);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(getString(R.string.ui_custom_shortcut)).setView(form)
-                .setNegativeButton(getString(R.string.ui_cancel), null).setPositiveButton(getString(R.string.ui_pin), null).create();
+        if (previous != null) {
+            name.setText(previous.label());
+            target.setText(previous.target());
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(previous == null ? R.string.ui_custom_shortcut : R.string.edit_favorite).setView(form)
+                .setNegativeButton(getString(R.string.ui_cancel), null).setPositiveButton(previous == null ? R.string.ui_pin : R.string.ui_save, null).create();
         dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
             if (busy || device != selected) { dialog.dismiss(); return; }
             String value = target.getText().toString().trim();
             if (!AppShortcut.validTarget(value, google)) { target.setError(getString(R.string.ui_invalid_app_id_or_link)); return; }
             AppShortcut app = new AppShortcut(name.getText().toString(), value);
+            if (previous != null && !shortcuts.edit(selected.id(), previous.target(), app, 0)) {
+                target.setError(getString(R.string.favorite_conflict));
+                return;
+            }
             dialog.dismiss();
-            pinShortcut(app);
+            if (previous == null) pinShortcut(app);
+            else showAppsCard();
         }));
         dialog.show();
     }
@@ -1027,8 +1091,8 @@ public final class MainActivity extends Activity {
         if (device == null) return;
         List<AppShortcut> apps = shortcuts.load(device.id());
         String[] labels = apps.stream().map(AppShortcut::label).toArray(String[]::new);
-        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_select_app_to_unpin))
-                .setItems(labels, (dialog, i) -> confirmUnpin(apps.get(i)))
+        new AlertDialog.Builder(this).setTitle(R.string.ui_manage_pinned_apps)
+                .setItems(labels, (dialog, i) -> editFavorite(apps.get(i)))
                 .setNegativeButton(getString(R.string.ui_cancel), null).show();
     }
     private void confirmUnpin(AppShortcut app) {

@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.14** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.15** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
@@ -41,7 +41,7 @@ If a link is rejected, Diagnostics records the
 TV's error code when available. Remote v2 has no
 installed-app catalogue. Both can pin a manually entered ID; Relay, Kodi and
 Stremio are optional presets, not assumed installed. Press a pinned app to
-launch; long-press or Manage pinned apps to unpin. No catalog polling, icon
+launch; long-press or Manage pinned apps to edit, reorder or unpin. No catalog polling, icon
 downloads, ADB or cloud; the optional Relay integration uses only its local link handler. A successful socket write is not
 proof that an app opened.
 
@@ -76,9 +76,9 @@ foreground service, wake lock or forced Wi-Fi state.
 
 **Ongoing activity** is enabled by default for a selected remote (allow
 notifications if asked). Wear OS can keep the remote visible or offer a
-watch-face shortcut to return to it. Use **Settings → End session now** or the
+watch-face shortcut to return to it. Use **Settings → Session → End session now** or the
 notification's **End session** action. The default idle timeout is 15 minutes.
-Choose 1, 5, 10, 15, 30 or 60 minutes in **Settings → Ongoing timeout**.
+Choose 1, 5, 10, 15, 30 or 60 minutes in **Settings → Session → Ongoing timeout**.
 For known playing media, the estimate expires five minutes after the expected
 end, with a 24-hour limit per snapshot. The resident
 notification does not maintain the TV connection.
@@ -191,3 +191,7 @@ under its name. Reordering preserves the active TV. The Relay shortcut
 uses a recent playback estimate without making a network request.
 Settings groups TV management, Controls, Appearance, Session, Diagnostics
 and About. Touch the heading to return to the dial.
+
+Favorites use a two-column grid with local badges. Hold a tile to change
+its name or target, move it one position in reading order, or remove it.
+Settings → Appearance offers six accent colors, animations and timing.

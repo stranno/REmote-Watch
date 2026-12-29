@@ -202,4 +202,13 @@
     <string name="move_up">Monter</string>
     <string name="move_down">Descendre</string>
     <string name="hold_edit">Maintenir pour modifier</string>
+    <string name="accent_color">Couleur d’accent</string>
+    <string name="accent_teal">Turquoise</string>
+    <string name="accent_blue">Bleu</string>
+    <string name="accent_purple">Violet</string>
+    <string name="accent_orange">Orange</string>
+    <string name="accent_red">Rouge</string>
+    <string name="accent_white">Blanc</string>
+    <string name="edit_favorite">Modifier le favori</string>
+    <string name="favorite_conflict">Échec de sauvegarde. Vérifiez les doublons.</string>
 </resources>
