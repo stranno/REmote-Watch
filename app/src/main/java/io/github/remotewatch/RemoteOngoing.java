@@ -68,9 +68,9 @@ final class RemoteOngoing {
         }
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null || !manager.areNotificationsEnabled()) return;
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "Remote session",
+        NotificationChannel channel = new NotificationChannel(CHANNEL, context.getString(R.string.ui_remote_session),
                 NotificationManager.IMPORTANCE_LOW);
-        channel.setDescription("Return to your selected remote from the watch face.");
+        channel.setDescription(context.getString(R.string.ui_return_to_your_selected_remote_from_the));
         channel.setShowBadge(false);
         channel.enableVibration(false);
         channel.setSound(null, null);
@@ -95,7 +95,7 @@ final class RemoteOngoing {
                 .setLocalOnly(true)
                 .setShowWhen(false)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-                .addAction(0, "End session", stop);
+                .addAction(0, context.getString(R.string.ui_end_session), stop);
         OngoingActivity.Builder ongoingBuilder = new OngoingActivity.Builder(context, ID, notification)
                 .setStaticIcon(R.drawable.ic_remote_status)
                 .setTouchIntent(touch);
@@ -103,12 +103,12 @@ final class RemoteOngoing {
             if (remaining > 0 && snapshot.state == PlaybackWire.State.PLAYING) {
                 String finish = android.text.format.DateFormat.getTimeFormat(context)
                         .format(new java.util.Date(System.currentTimeMillis() + remaining));
-                notification.setContentText(name + " · ≈ end " + finish);
+                notification.setContentText(name + " · ≈ " + context.getString(R.string.ui_end) + " " + finish);
                 // Wear OS renders an estimate from the last snapshot without any app timer/radio wake.
-                ongoingBuilder.setStatus(new Status.Builder().addTemplate("≈ #left# left")
+                ongoingBuilder.setStatus(new Status.Builder().addTemplate(context.getString(R.string.ui_left_left))
                         .addPart("left", new Status.TimerPart(SystemClock.elapsedRealtime() + remaining)).build());
             } else {
-                String state = "Relay · " + snapshot.state.name();
+                String state = "Relay · " + UiText.state(context, snapshot.state);
                 notification.setContentText(state);
                 ongoingBuilder.setStatus(new Status.Builder().addTemplate("#state#")
                         .addPart("state", new Status.TextPart(state)).build());

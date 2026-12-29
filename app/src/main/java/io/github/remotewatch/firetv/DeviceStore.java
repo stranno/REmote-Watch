@@ -36,6 +36,9 @@ public final class DeviceStore {
                 throw new IllegalArgumentException("Invalid device record");
             name = cleanName(name, kind);
         }
+        public boolean sameIdentity(Device other) {
+            return other != null && kind == other.kind && fingerprint.equals(other.fingerprint);
+        }
         public String typeLabel() { return kind == Kind.FIRE_TV ? "Fire TV" : "Google TV"; }
         public String label() { return name + " · " + typeLabel() + "\n" + ip; }
         public Device withName(String value) { return new Device(id, kind, value, ip, fingerprint, token); }

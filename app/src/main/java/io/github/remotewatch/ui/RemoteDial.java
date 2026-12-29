@@ -1,6 +1,7 @@
 package io.github.remotewatch.ui;
 
 import android.content.Context;
+import io.github.remotewatch.R;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -84,11 +85,11 @@ public final class RemoteDial extends View {
             case PLAY_PAUSE -> "⏯"; default -> "";
         };
     }
-    private static String description(RemoteKey key) {
+    private String description(RemoteKey key) {
         return switch (key) {
-            case UP -> "Up"; case DOWN -> "Down"; case LEFT -> "Left"; case RIGHT -> "Right";
-            case OK -> "Select"; case BACK -> "Back"; case HOME -> "Home"; case MENU -> "Open remote cards";
-            case PLAY_PAUSE -> "Play or pause"; default -> key.name();
+            case UP -> getContext().getString(R.string.ui_up); case DOWN -> getContext().getString(R.string.ui_down); case LEFT -> getContext().getString(R.string.ui_left); case RIGHT -> getContext().getString(R.string.ui_right);
+            case OK -> getContext().getString(R.string.ui_select); case BACK -> getContext().getString(R.string.ui_back); case HOME -> getContext().getString(R.string.ui_home); case MENU -> getContext().getString(R.string.ui_open_remote_cards);
+            case PLAY_PAUSE -> getContext().getString(R.string.ui_play_or_pause); default -> key.name();
         };
     }
     private boolean hasAction(RemoteKey key) {

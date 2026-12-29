@@ -39,6 +39,13 @@ public final class RelayPlaybackClient {
     public boolean paired(String id) { return prefs.contains(id); }
     public void forget(String id) { prefs.edit().remove(id).apply(); }
 
+    /** Records use the device ID as authenticated data. Re-encrypt on ID change. */
+    public void transfer(String previous, String next) throws Exception {
+        if (!paired(previous) || previous.equals(next)) return;
+        String[] credentials = load(previous);
+        save(next, credentials[0], credentials[1]);
+    }
+
     private static synchronized SecretKey key() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore"); store.load(null);
         if (!store.containsAlias(ALIAS)) {

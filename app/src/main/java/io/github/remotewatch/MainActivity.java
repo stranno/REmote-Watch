@@ -75,7 +75,7 @@ public final class MainActivity extends Activity {
     private boolean busy;
     private LinearLayout content;
     private TextView status;
-    private String statusMessage = "Ready";
+    private String statusMessage = "";
     private RemoteDial dial;
     private enum Page { SETUP, REMOTE, CARDS, MEDIA, APPS, DEVICES, SETTINGS, GESTURES, RELAY }
     private Page page = Page.SETUP;
@@ -130,7 +130,7 @@ public final class MainActivity extends Activity {
     private DeviceStore.State registry = new DeviceStore.State(java.util.Collections.emptyList(), null);
     private GoogleTvPairing pendingGooglePair;
     private AlertDialog googlePairDialog;
-    private final Runnable googlePairExpiry = () -> cancelGooglePair("Pairing expired. Request a new code.");
+    private final Runnable googlePairExpiry = () -> cancelGooglePair(getString(R.string.ui_pairing_expired_request_a_new_code));
     private boolean activityStarted, interactive;
     private volatile long visibilityEpoch;
     private static final int REQUEST_NOTIFICATIONS = 26;
@@ -154,7 +154,7 @@ public final class MainActivity extends Activity {
         wifi = new WifiSession(getApplicationContext());
         relayClient = new RelayPlaybackClient(getApplicationContext(), wifi);
         showSetup();
-        run("Loading pairing…", store::load, saved -> {
+        run(getString(R.string.ui_loading_pairing), store::load, saved -> {
             applyRegistry(saved, false);
         });
     }
@@ -192,7 +192,7 @@ public final class MainActivity extends Activity {
         content.addView(heading, new LinearLayout.LayoutParams(-1, -2));
         if (page != Page.SETUP) {
             heading.setMinHeight(dp(page == Page.CARDS ? 28 : 34));
-            heading.setContentDescription(title + " · Return to remote");
+            heading.setContentDescription(title + " · " + getString(R.string.ui_return_to_remote));
             heading.setOnClickListener(v -> { if (!busy) showRemote(); });
         }
     }
@@ -217,16 +217,16 @@ public final class MainActivity extends Activity {
         statusMessage = text;
         if (status != null) {
             status.setText(page == Page.REMOTE ? compactStatus(text) : text);
-            if (page == Page.REMOTE) status.setContentDescription(text + " · Show status");
+            if (page == Page.REMOTE) status.setContentDescription(text + " · " + getString(R.string.ui_show_status));
         }
     }
 
     private String compactStatus(String value) {
-        if (value.startsWith("Selected")) return "Ready";
-        if (value.startsWith("Socket sent · ")) return value.substring("Socket sent · ".length());
-        if (value.startsWith("Sent · ")) return value.substring("Sent · ".length());
-        if (value.startsWith("Connected")) return "Connected";
-        if (value.startsWith("Sending")) return "Sending…";
+        if (value.equals(getString(R.string.ui_selected_tap_a_key))) return getString(R.string.ui_ready);
+        if (value.startsWith(getString(R.string.ui_socket_sent) + " · ")) return value.substring((getString(R.string.ui_socket_sent) + " · ").length());
+        if (value.startsWith(getString(R.string.ui_sent) + " · ")) return value.substring((getString(R.string.ui_sent) + " · ").length());
+        if (value.startsWith(getString(R.string.ui_connected))) return getString(R.string.ui_connected);
+
         return value;
     }
 
@@ -281,9 +281,9 @@ public final class MainActivity extends Activity {
     private void showSetup() {
         page = Page.SETUP;
         screen("REmote Watch");
-        addStatus("Choose a device or pair a TV.");
-        fullButton("My devices (" + registry.devices().size() + ")", this::chooseDevice);
-        fullButton("Add device", this::addDevice);
+        addStatus(getString(R.string.ui_choose_a_device_or_pair_a_tv));
+        fullButton(getString(R.string.ui_my_devices) + " (" + registry.devices().size() + ")", this::chooseDevice);
+        fullButton(getString(R.string.ui_add_device), this::addDevice);
         fullButton("DBG", this::showDebug);
     }
 
@@ -307,7 +307,7 @@ public final class MainActivity extends Activity {
         heading.setEllipsize(TextUtils.TruncateAt.END);
         heading.setPadding(dp(3), 0, dp(3), 0);
         heading.setBackground(surface(BG, 12));
-        heading.setContentDescription(device.name() + " · My devices");
+        heading.setContentDescription(device.name() + " · " + getString(R.string.ui_my_devices));
         heading.setOnClickListener(v -> { if (!busy) showDevicesCard(); });
         FrameLayout.LayoutParams top = new FrameLayout.LayoutParams(width, dp(22), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         top.topMargin = dp(4);
@@ -318,7 +318,7 @@ public final class MainActivity extends Activity {
         status.setEllipsize(TextUtils.TruncateAt.END);
         status.setPadding(dp(3), 0, dp(3), 0);
         status.setBackground(surface(BG, 12));
-        status.setContentDescription(statusMessage + " · Show status");
+        status.setContentDescription(statusMessage + " · " + getString(R.string.ui_show_status));
         status.setOnClickListener(v -> { if (!busy) showLastStatus(); });
         FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(width, dp(22), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         bottom.bottomMargin = dp(4);
@@ -363,8 +363,8 @@ public final class MainActivity extends Activity {
     }
 
     private void showLastStatus() {
-        new AlertDialog.Builder(this).setTitle("Status").setMessage(statusMessage)
-                .setPositiveButton("Close", null).show();
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_status)).setMessage(statusMessage)
+                .setPositiveButton(getString(R.string.ui_close), null).show();
     }
 
     /** The prominent grid sector remains available even with every gesture disabled. */
@@ -372,15 +372,15 @@ public final class MainActivity extends Activity {
         if (busy || device == null) return;
         rotary.clear();
         page = Page.CARDS;
-        screen("‹ Cards");
+        screen("‹ " + getString(R.string.ui_cards));
         LinearLayout first = row();
-        cardButton(first, "Media", this::showMediaCard);
-        cardButton(first, "Apps", this::showAppsCard);
+        cardButton(first, getString(R.string.ui_media), this::showMediaCard);
+        cardButton(first, getString(R.string.ui_apps), this::showAppsCard);
         LinearLayout second = row();
-        cardButton(second, "My TVs", this::showDevicesCard);
-        cardButton(second, "Settings", this::showSettings);
+        cardButton(second, getString(R.string.ui_my_tvs), this::showDevicesCard);
+        cardButton(second, getString(R.string.ui_settings), this::showSettings);
         LinearLayout third = row();
-        cardButton(third, "Relay playback", this::showRelayCard);
+        cardButton(third, getString(R.string.ui_relay_playback), this::showRelayCard);
     }
 
     private void cardButton(LinearLayout row, String title, Runnable click) {
@@ -409,9 +409,9 @@ public final class MainActivity extends Activity {
         stopRelayCard();
         rotary.clear();
         page = Page.RELAY;
-        screen("‹ Relay");
+        screen("‹ " + "Relay");
         boolean paired = relayClient.paired(device.id());
-        content.addView(label("Time remaining", 11, MUTED));
+        content.addView(label(getString(R.string.ui_time_remaining), 11, MUTED));
         relayLeft = label("—", 29, ACCENT);
         relayLeft.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         content.addView(relayLeft, new LinearLayout.LayoutParams(-1, -2));
@@ -427,17 +427,17 @@ public final class MainActivity extends Activity {
         content.addView(relayPosition, new LinearLayout.LayoutParams(-1, -2));
         addStatus("");
         LinearLayout controls = row();
-        relayToggle = button("Play", "Play or pause Relay", true, this::toggleRelayPlayback);
+        relayToggle = button(getString(R.string.ui_play), getString(R.string.ui_play_or_pause_relay), true, this::toggleRelayPlayback);
         controls.addView(relayToggle, new LinearLayout.LayoutParams(0, dp(44), 1f));
-        relayRefresh = button("↻", "Refresh Relay playback", false, () -> relayRequest("STATE", null, -1));
+        relayRefresh = button("↻", getString(R.string.ui_refresh_relay_playback), false, () -> relayRequest("STATE", null, -1));
         LinearLayout.LayoutParams refresh = new LinearLayout.LayoutParams(dp(42), dp(44));
         refresh.setMargins(dp(4), 0, 0, 0);
         controls.addView(relayRefresh, refresh);
-        fullButton("Chapters", this::showRelayChapters);
+        fullButton(getString(R.string.ui_chapters), this::showRelayChapters);
         relayChapters = buttons.get(buttons.size() - 1);
-        fullButton(paired ? "Re-pair watch" : "Pair watch", this::pairRelay);
-        if (paired) fullButton("Forget Relay", this::forgetRelay);
-        relayNotice = paired ? "Start Relay playback" : "Pair in Relay settings first";
+        fullButton(paired ? getString(R.string.ui_re_pair_watch) : getString(R.string.ui_pair_watch), this::pairRelay);
+        if (paired) fullButton(getString(R.string.ui_forget_relay), this::forgetRelay);
+        relayNotice = paired ? getString(R.string.ui_start_relay_playback) : getString(R.string.ui_pair_in_relay_settings_first);
         renderRelayCard();
         if (paired && relayCardActive()) scheduleRelayPoll(0);
     }
@@ -475,13 +475,13 @@ public final class MainActivity extends Activity {
             relayProgress.setProgress(value.durationMs > 0 ? (int)Math.min(1000,
                     position * 1000 / value.durationMs) : 0);
         }
-        if (status != null) status.setText(!relayNotice.isEmpty() ? relayNotice : !fresh ? "Snapshot stale · refresh" :
-                value.state.name() + " · " + (age / 1000) + " s ago");
-        relayToggle.setText(value != null && value.playWhenReady ? "Pause" : "Play");
+        if (status != null) status.setText(!relayNotice.isEmpty() ? relayNotice : !fresh ? getString(R.string.ui_snapshot_stale_refresh) :
+                UiText.state(this, value.state) + " · " + (age / 1000) + " s");
+        relayToggle.setText(value != null && value.playWhenReady ? getString(R.string.ui_pause) : getString(R.string.ui_play));
         relayToggle.setContentDescription(relayToggle.getText() + " Relay");
         relayToggle.setEnabled(fresh && !relayInFlight && !busy);
         int count = value == null ? 0 : value.chapters().length;
-        relayChapters.setText(count == 0 ? "Chapters · —" : "Chapters (" + count + ")");
+        relayChapters.setText(count == 0 ? getString(R.string.ui_chapters) + " · —" : getString(R.string.ui_chapters) + " (" + count + ")");
         relayChapters.setContentDescription(relayChapters.getText());
         relayChapters.setEnabled(fresh && count > 0 && value.seekable && !relayInFlight && !busy);
         relayRefresh.setEnabled(paired && !relayInFlight && !busy);
@@ -503,7 +503,7 @@ public final class MainActivity extends Activity {
         relayInFlight = true;
         idleHandler.removeCallbacks(relayPoll);
         idleHandler.removeCallbacks(wifiIdleRelease);
-        relayNotice = "STATE".equals(verb) && relaySnapshot != null ? "" : "Connecting to Relay…";
+        relayNotice = "STATE".equals(verb) && relaySnapshot != null ? "" : getString(R.string.ui_connecting_to_relay);
         renderRelayCard();
         worker.execute(() -> {
             long started = Diagnostics.now();
@@ -516,11 +516,11 @@ public final class MainActivity extends Activity {
                 Diagnostics.event("RELAY_PLAYBACK", verb + "_OK", Diagnostics.now() - started);
             } catch (Exception error) {
                 Diagnostics.failure("RELAY_PLAYBACK", error, started);
-                if (error instanceof javax.net.ssl.SSLHandshakeException) errorText = "TLS changed · re-pair Relay";
-                else if (error instanceof java.net.ConnectException) errorText = "Start playback · tap refresh";
+                if (error instanceof javax.net.ssl.SSLHandshakeException) errorText = getString(R.string.ui_tls_changed_re_pair_relay);
+                else if (error instanceof java.net.ConnectException) errorText = getString(R.string.ui_start_playback_tap_refresh);
                 else if (error instanceof java.io.IOException && error.getMessage() != null &&
-                        error.getMessage().startsWith("Relay: ")) errorText = error.getMessage();
-                else errorText = "Relay unreachable · refresh";
+                        error.getMessage().startsWith("Relay: ")) errorText = UiText.failure(this, error);
+                else errorText = getString(R.string.ui_relay_unreachable_refresh);
             }
             PlaybackWire.Snapshot snapshot = result;
             String error = errorText;
@@ -575,14 +575,14 @@ public final class MainActivity extends Activity {
             if (chapters[i] <= position) current = i;
         }
         idleHandler.removeCallbacks(relayPoll);
-        AlertDialog chaptersDialog = new AlertDialog.Builder(this).setTitle("Chapters")
+        AlertDialog chaptersDialog = new AlertDialog.Builder(this).setTitle(getString(R.string.ui_chapters))
                 .setSingleChoiceItems(labels, current, (dialog, i) -> {
                     dialog.dismiss();
                     PlaybackWire.Snapshot latest = relaySnapshot;
                     if (latest != null && latest.session.equals(value.session) && latest.seekable &&
                             latest.hasChapter(chapters[i]) && relayAge() <= PlaybackWire.MAX_ESTIMATE_MS)
                         relayRequest("CHAPTER", value.session, chapters[i]);
-                }).setNegativeButton("Cancel", null).create();
+                }).setNegativeButton(getString(R.string.ui_cancel), null).create();
         chaptersDialog.setOnDismissListener(d -> {
             if (!relayInFlight && relaySnapshot != null) scheduleRelayPoll(RELAY_POLL_MS);
         });
@@ -593,12 +593,12 @@ public final class MainActivity extends Activity {
         if (busy || relayInFlight || device == null || !relayCardActive()) return;
         DeviceStore.Device selected = device;
         stopRelayCard();
-        new AlertDialog.Builder(this).setTitle("Pair Relay")
-                .setMessage("On the TV: Relay → General settings → Watch playback → Pair watch. Leave its PIN screen open.")
-                .setNegativeButton("Cancel", (d, w) -> scheduleRelayPoll(0))
-                .setPositiveButton("Connect", (d, w) -> {
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_pair_relay))
+                .setMessage(getString(R.string.ui_on_the_tv_relay_general_settings_watch_p))
+                .setNegativeButton(getString(R.string.ui_cancel), (d, w) -> scheduleRelayPoll(0))
+                .setPositiveButton(getString(R.string.ui_connect), (d, w) -> {
                     if (!relayCardActive() || device != selected) return;
-                    run("Reading Relay fingerprint…", () -> relayClient.inspect(selected.ip()), fingerprint ->
+                    run(getString(R.string.ui_reading_relay_fingerprint), () -> relayClient.inspect(selected.ip()), fingerprint ->
                             confirmRelayPair(selected, fingerprint));
                 }).show();
     }
@@ -608,26 +608,26 @@ public final class MainActivity extends Activity {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(8), dp(4), dp(8), dp(4));
-        form.addView(label("Compare with TV:\n" + PlaybackWire.fingerprintDisplay(fingerprint), 13, ACCENT));
+        form.addView(label(getString(R.string.ui_compare_with_tv) + "\n" + PlaybackWire.fingerprintDisplay(fingerprint), 13, ACCENT));
         EditText code = new EditText(this);
         protectPairingCode(code);
-        code.setSingleLine(true); code.setHint("TV PIN");
+        code.setSingleLine(true); code.setHint(getString(R.string.ui_tv_pin));
         code.setInputType(InputType.TYPE_CLASS_NUMBER);
         code.setFilters(new android.text.InputFilter[]{ new android.text.InputFilter.LengthFilter(6) });
         form.addView(code);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Match fingerprint?")
-                .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Match & pair", null).create();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(getString(R.string.ui_match_fingerprint))
+                .setView(form).setNegativeButton(getString(R.string.ui_cancel), null).setPositiveButton(getString(R.string.ui_match_pair), null).create();
         dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
             String pin = code.getText().toString();
-            if (!PlaybackWire.isPin(pin)) { code.setError("Six digits"); return; }
+            if (!PlaybackWire.isPin(pin)) { code.setError(getString(R.string.ui_six_digits)); return; }
             if (!relayCardActive() || device != selected) { dialog.dismiss(); return; }
             dialog.dismiss();
-            run("Pairing Relay…", () -> { relayClient.pair(selected.id(), selected.ip(), fingerprint, pin); return true; },
+            run(getString(R.string.ui_pairing_relay), () -> { relayClient.pair(selected.id(), selected.ip(), fingerprint, pin); return true; },
                     ignored -> {
                         clearOngoingPlayback();
                         refreshOngoing(false);
                         showRelayCard();
-                        relayNotice = "Paired · start playback";
+                        relayNotice = getString(R.string.ui_paired_start_playback);
                         idleHandler.removeCallbacks(relayPoll);
                         renderRelayCard();
                     });
@@ -638,10 +638,10 @@ public final class MainActivity extends Activity {
     private void forgetRelay() {
         if (device == null || busy || relayInFlight) return;
         DeviceStore.Device selected = device;
-        new AlertDialog.Builder(this).setTitle("Forget Relay pairing?")
-                .setMessage("You can also revoke access in Relay on the TV.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Forget", (dialog, which) -> {
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_forget_relay_pairing))
+                .setMessage(getString(R.string.ui_you_can_also_revoke_access_in_relay_on_t))
+                .setNegativeButton(getString(R.string.ui_cancel), null)
+                .setPositiveButton(getString(R.string.ui_forget), (dialog, which) -> {
                     if (device != selected || !relayCardActive()) return;
                     relayClient.forget(selected.id());
                     clearOngoingPlayback();
@@ -654,21 +654,23 @@ public final class MainActivity extends Activity {
         if (busy || device == null) return;
         if (page != Page.MEDIA) rotary.clear();
         page = Page.MEDIA;
-        screen("‹ Media");
+        screen("‹ " + getString(R.string.ui_media));
         addStatus(statusMessage);
         LinearLayout transport = row();
-        key(transport, "⏯", "Play or pause", RemoteKey.PLAY_PAUSE, true);
-        key(transport, "☰", "TV options", RemoteKey.MENU, false);
+        key(transport, "⏯", getString(R.string.ui_play_or_pause), RemoteKey.PLAY_PAUSE, true);
+        key(transport, "☰", getString(R.string.ui_tv_options), RemoteKey.MENU, false);
         LinearLayout nav = row();
-        key(nav, "↶", "Back", RemoteKey.BACK, false);
-        key(nav, "⌂", "Home", RemoteKey.HOME, false);
+        key(nav, "↶", getString(R.string.ui_back), RemoteKey.BACK, false);
+        key(nav, "⌂", getString(R.string.ui_home), RemoteKey.HOME, false);
         if (keys.contains(RemoteKey.VOLUME_UP)) {
             LinearLayout volume = row();
-            key(volume, "−", "Volume down", RemoteKey.VOLUME_DOWN, false);
-            key(volume, "♪", "Mute", RemoteKey.MUTE, false);
-            key(volume, "+", "Volume up", RemoteKey.VOLUME_UP, false);
+            key(volume, "−", getString(R.string.ui_volume_down), RemoteKey.VOLUME_DOWN, false);
+            key(volume, "♪", getString(R.string.ui_mute), RemoteKey.MUTE, false);
+            key(volume, "+", getString(R.string.ui_volume_up), RemoteKey.VOLUME_UP, false);
         } else {
-            fullButton("Check volume support", this::checkConnection);
+            fullButton(getString(R.string.ui_check_volume_support), this::checkConnection);
+            if (!getPreferences(MODE_PRIVATE).contains("volume." + device.id())
+                    && capabilityAttempted.add(device.id())) checkConnection();
         }
     }
 
@@ -676,12 +678,12 @@ public final class MainActivity extends Activity {
         if (busy || device == null) return;
         rotary.clear();
         page = Page.DEVICES;
-        screen("‹ My devices");
+        screen("‹ " + getString(R.string.ui_my_devices));
         for (DeviceStore.Device item : registry.devices()) {
             fullButton((device.id().equals(item.id()) ? "● " : "") + item.name(),
                     () -> selectDevice(item));
         }
-        fullButton("+ Add device", this::addDevice);
+        fullButton("+ " + getString(R.string.ui_add_device), this::addDevice);
         addStatus(statusMessage);
     }
 
@@ -690,27 +692,27 @@ public final class MainActivity extends Activity {
         if (busy || device == null) return;
         rotary.clear();
         page = Page.SETTINGS;
-        screen("‹ Settings");
+        screen("‹ " + getString(R.string.ui_settings));
         addStatus(statusMessage);
-        fullButton("Check connection", this::checkConnection);
-        fullButton("Manage device", this::showDeviceSettings);
+        fullButton(getString(R.string.ui_check_connection), this::checkConnection);
+        fullButton(getString(R.string.ui_manage_device), this::showDeviceSettings);
         String ongoing = RemoteOngoing.enabled(this) && notificationsAllowed()
-                ? "Ongoing activity · On" : "Ongoing activity · Off";
+                ? getString(R.string.ui_ongoing_activity) + " · " + getString(R.string.ui_on) : getString(R.string.ui_ongoing_activity) + " · " + getString(R.string.ui_off);
         fullButton(ongoing, () -> { toggleOngoing(); showSettings(); });
-        fullButton("Ongoing timeout · " + RemoteOngoing.idleMinutes(this) + " min", this::chooseOngoingTimeout);
-        fullButton("End session now", () -> {
+        fullButton(getString(R.string.ui_ongoing_timeout) + " · " + RemoteOngoing.idleMinutes(this) + " min", this::chooseOngoingTimeout);
+        fullButton(getString(R.string.ui_end_session_now), () -> {
             RemoteOngoing.endSession(this);
             clearOngoingPlayback();
-            setStatus("Ongoing session ended");
+            setStatus(getString(R.string.ui_ongoing_session_ended));
             showSettings();
         });
         boolean reversed = getPreferences(MODE_PRIVATE).getBoolean("reverse_rotary", false);
-        fullButton(reversed ? "Reverse crown · On" : "Reverse crown · Off", () -> {
+        fullButton(reversed ? getString(R.string.ui_reverse_crown) + " · " + getString(R.string.ui_on) : getString(R.string.ui_reverse_crown) + " · " + getString(R.string.ui_off), () -> {
             getPreferences(MODE_PRIVATE).edit().putBoolean("reverse_rotary", !reversed).apply();
             rotary.clear();
             showSettings();
         });
-        fullButton("Gestures", this::showGestureSettings);
+        fullButton(getString(R.string.ui_gestures), this::showGestureSettings);
         fullButton("DBG", this::showDebug);
     }
 
@@ -722,58 +724,58 @@ public final class MainActivity extends Activity {
             labels[i] = values[i] + " min";
             if (values[i] == RemoteOngoing.idleMinutes(this)) selected = i;
         }
-        new AlertDialog.Builder(this).setTitle("Remote · idle timeout")
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_remote_idle_timeout))
                 .setSingleChoiceItems(labels, selected, (dialog, index) -> {
                     dialog.dismiss();
                     RemoteOngoing.setIdleMinutes(this, values[index]);
                     refreshOngoing(false);
                     showSettings();
-                }).setNegativeButton("Cancel", null).show();
+                }).setNegativeButton(getString(R.string.ui_cancel), null).show();
     }
 
     private void showGestureSettings() {
         if (busy || device == null) return;
         rotary.clear();
         page = Page.GESTURES;
-        screen("‹ Gestures");
+        screen("‹ " + getString(R.string.ui_gestures));
         boolean enabled = gesturesEnabled();
-        fullButton(enabled ? "Gestures · On" : "Gestures · Off", () -> {
+        fullButton(enabled ? getString(R.string.ui_gestures) + " · " + getString(R.string.ui_on) : getString(R.string.ui_gestures) + " · " + getString(R.string.ui_off), () -> {
             getPreferences(MODE_PRIVATE).edit().putBoolean("gestures_enabled", !enabled).apply();
             showGestureSettings();
         });
-        content.addView(label("On the remote", 12, MUTED));
+        content.addView(label(getString(R.string.ui_on_the_remote), 12, MUTED));
         gestureButton(CardSwipe.Binding.LEFT);
         gestureButton(CardSwipe.Binding.UP);
         gestureButton(CardSwipe.Binding.DOWN);
-        content.addView(label("On other cards", 12, MUTED));
+        content.addView(label(getString(R.string.ui_on_other_cards), 12, MUTED));
         gestureButton(CardSwipe.Binding.CARD_LEFT);
-        content.addView(label("→ is reserved for Wear OS. Lists keep vertical scrolling.", 11, MUTED));
-        fullButton("Back to settings", this::showSettings);
+        content.addView(label(getString(R.string.ui_is_reserved_for_wear_os_lists_keep_verti), 11, MUTED));
+        fullButton(getString(R.string.ui_back_to_settings), this::showSettings);
     }
 
     private void gestureButton(CardSwipe.Binding binding) {
         CardSwipe.Destination selected = gestureTarget(binding, false);
-        fullButton(binding.symbol + "  " + selected.label, () -> chooseGestureTarget(binding, selected));
+        fullButton(binding.symbol + "  " + UiText.destination(this, selected), () -> chooseGestureTarget(binding, selected));
     }
 
     private void chooseGestureTarget(CardSwipe.Binding binding, CardSwipe.Destination selected) {
         CardSwipe.Destination[] targets = CardSwipe.Destination.values();
         String[] labels = new String[targets.length];
-        for (int i = 0; i < targets.length; i++) labels[i] = targets[i].label;
-        new AlertDialog.Builder(this).setTitle(binding.symbol + " Swipe")
+        for (int i = 0; i < targets.length; i++) labels[i] = UiText.destination(this, targets[i]);
+        new AlertDialog.Builder(this).setTitle(binding.symbol + " " + getString(R.string.ui_swipe))
                 .setSingleChoiceItems(labels, selected.ordinal(), (dialog, index) -> {
                     getPreferences(MODE_PRIVATE).edit()
                             .putString(binding.preferenceKey(), targets[index].name()).apply();
                     dialog.dismiss();
                     showGestureSettings();
-                }).setNegativeButton("Cancel", null).show();
+                }).setNegativeButton(getString(R.string.ui_cancel), null).show();
     }
 
     private void showAppsCard() {
         if (busy || device == null) return;
         rotary.clear();
         page = Page.APPS;
-        screen("‹ Apps");
+        screen("‹ " + getString(R.string.ui_apps));
         addStatus(statusMessage);
         List<AppShortcut> saved = shortcuts.load(device.id());
         for (AppShortcut app : saved) {
@@ -783,24 +785,24 @@ public final class MainActivity extends Activity {
                 if (!busy && device != null) confirmUnpin(app);
                 return true;
             });
-            button.setContentDescription("Launch " + app.label() + " · long press to unpin");
+            button.setContentDescription(getString(R.string.ui_launch) + " " + app.label() + " · " + getString(R.string.ui_long_press_to_unpin));
         }
         if (device.kind() == DeviceStore.Kind.FIRE_TV)
-            fullButton("Browse installed apps", this::browseApps);
+            fullButton(getString(R.string.ui_browse_installed_apps), this::browseApps);
         else
-            fullButton(relayIdLaunch(device) ? "IDs via Relay · On" : "IDs via Relay · Off",
+            fullButton(relayIdLaunch(device) ? getString(R.string.ui_ids_via_relay) + " · " + getString(R.string.ui_on) : getString(R.string.ui_ids_via_relay) + " · " + getString(R.string.ui_off),
                     this::toggleRelayIdLaunch);
-        fullButton(device.kind() == DeviceStore.Kind.GOOGLE_TV ? "+ Pin ID / link" : "+ Pin app by ID", this::addShortcut);
-        if (!saved.isEmpty()) fullButton("Manage pinned apps", this::manageShortcuts);
+        fullButton(device.kind() == DeviceStore.Kind.GOOGLE_TV ? getString(R.string.ui_pin_id_link) : getString(R.string.ui_pin_app_by_id), this::addShortcut);
+        if (!saved.isEmpty()) fullButton(getString(R.string.ui_manage_pinned_apps), this::manageShortcuts);
     }
 
     private void browseApps() {
         if (busy || device == null || device.kind() != DeviceStore.Kind.FIRE_TV) return;
         RemoteBackend target = backend;
         DeviceStore.Device selected = device;
-        run("Reading installed apps…", target::listApps, apps -> {
+        run(getString(R.string.ui_reading_installed_apps), target::listApps, apps -> {
             if (target != backend || device != selected) return;
-            if (apps.isEmpty()) { setStatus("No apps returned · pin by ID."); return; }
+            if (apps.isEmpty()) { setStatus(getString(R.string.ui_no_apps_returned_pin_by_id)); return; }
             Set<String> pinned = new HashSet<>();
             for (AppShortcut app : shortcuts.load(selected.id())) pinned.add(app.target());
             String[] labels = new String[apps.size()];
@@ -808,11 +810,11 @@ public final class MainActivity extends Activity {
                 AppShortcut app = apps.get(i);
                 labels[i] = (pinned.contains(app.target()) ? "★ " : "") + app.label();
             }
-            setStatus(apps.size() + " apps returned");
-            new AlertDialog.Builder(this).setTitle("Select app to pin")
+            setStatus(getString(R.string.ui_apps) + " · " + apps.size());
+            new AlertDialog.Builder(this).setTitle(getString(R.string.ui_select_app_to_pin))
                     .setItems(labels, (dialog, i) -> {
                         if (!busy && device == selected) pinShortcut(apps.get(i));
-                    }).setNegativeButton("Cancel", null).show();
+                    }).setNegativeButton(getString(R.string.ui_cancel), null).show();
         });
     }
 
@@ -829,10 +831,10 @@ public final class MainActivity extends Activity {
             showAppsCard();
             return;
         }
-        new AlertDialog.Builder(this).setTitle("Launch IDs via Relay?")
-                .setMessage("Requires Relay 0.1.25 or newer on this TV. In Relay, enable Remote app launches and authorize the apps you want to open. Existing package pins will use Relay; direct links are unchanged.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Enable", (dialog, which) -> {
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_launch_ids_via_relay))
+                .setMessage(getString(R.string.ui_requires_relay_0_1_25_or_newer_on_this_t))
+                .setNegativeButton(getString(R.string.ui_cancel), null)
+                .setPositiveButton(getString(R.string.ui_enable), (dialog, which) -> {
                     if (busy || device != selected) return;
                     getPreferences(MODE_PRIVATE).edit().putBoolean("relay_launch." + selected.id(), true).apply();
                     showAppsCard();
@@ -846,29 +848,29 @@ public final class MainActivity extends Activity {
         List<AppShortcut> presets = new ArrayList<>();
         if (google) {
             // Direct links first: these do not depend on the Play Store ID resolver.
-            presets.add(new AppShortcut("Relay · link", "relay://open"));
-            presets.add(new AppShortcut("Netflix · link", "netflix://"));
-            presets.add(new AppShortcut("YouTube · link", "vnd.youtube://"));
-            presets.add(new AppShortcut("Prime Video · link", "https://app.primevideo.com"));
+            presets.add(new AppShortcut("Relay · " + getString(R.string.ui_link), "relay://open"));
+            presets.add(new AppShortcut("Netflix · " + getString(R.string.ui_link), "netflix://"));
+            presets.add(new AppShortcut("YouTube · " + getString(R.string.ui_link), "vnd.youtube://"));
+            presets.add(new AppShortcut("Prime Video · " + getString(R.string.ui_link), "https://app.primevideo.com"));
             // Known links from the Home Assistant Android TV Remote integration / guide.
-            presets.add(new AppShortcut("Plex · link", "plex://"));
-            presets.add(new AppShortcut("Disney+ · link", "https://www.disneyplus.com"));
-            presets.add(new AppShortcut("Twitch · link", "twitch://home"));
-            presets.add(new AppShortcut("Spotify · link", "spotify://"));
-            presets.add(new AppShortcut("Emby · link", "embyatv://tv.emby.embyatv/startapp"));
+            presets.add(new AppShortcut("Plex · " + getString(R.string.ui_link), "plex://"));
+            presets.add(new AppShortcut("Disney+ · " + getString(R.string.ui_link), "https://www.disneyplus.com"));
+            presets.add(new AppShortcut("Twitch · " + getString(R.string.ui_link), "twitch://home"));
+            presets.add(new AppShortcut("Spotify · " + getString(R.string.ui_link), "spotify://"));
+            presets.add(new AppShortcut("Emby · " + getString(R.string.ui_link), "embyatv://tv.emby.embyatv/startapp"));
         }
         presets.add(new AppShortcut(google ? "Relay · ID" : "Relay", "relay.app"));
         presets.add(new AppShortcut(google ? "Kodi · ID" : "Kodi", "org.xbmc.kodi"));
         presets.add(new AppShortcut(google ? "Stremio · ID" : "Stremio", "com.stremio.one"));
         String[] labels = new String[presets.size() + 1];
-        labels[0] = google ? "Enter ID or link…" : "Enter package ID…";
+        labels[0] = google ? getString(R.string.ui_enter_id_or_link) : getString(R.string.ui_enter_package_id);
         for (int i = 0; i < presets.size(); i++) labels[i + 1] = presets.get(i).label();
-        new AlertDialog.Builder(this).setTitle("Pin an app")
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_pin_an_app))
                 .setItems(labels, (dialog, i) -> {
                     if (device != selected || busy) return;
                     if (i == 0) enterShortcut();
                     else pinShortcut(presets.get(i - 1));
-                }).setNegativeButton("Cancel", null).show();
+                }).setNegativeButton(getString(R.string.ui_cancel), null).show();
     }
 
     private void enterShortcut() {
@@ -880,21 +882,21 @@ public final class MainActivity extends Activity {
         form.setPadding(dp(12), 0, dp(12), 0);
         EditText name = new EditText(this);
         name.setSingleLine(true);
-        name.setHint("Name");
+        name.setHint(getString(R.string.ui_name));
         name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
         form.addView(name);
         EditText target = new EditText(this);
         target.setSingleLine(true);
         target.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        target.setHint(google ? "Package ID or app link" : "Package ID");
+        target.setHint(google ? getString(R.string.ui_package_id_or_app_link) : getString(R.string.ui_package_id));
         target.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(512)});
         form.addView(target);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Custom shortcut").setView(form)
-                .setNegativeButton("Cancel", null).setPositiveButton("Pin", null).create();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(getString(R.string.ui_custom_shortcut)).setView(form)
+                .setNegativeButton(getString(R.string.ui_cancel), null).setPositiveButton(getString(R.string.ui_pin), null).create();
         dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
             if (busy || device != selected) { dialog.dismiss(); return; }
             String value = target.getText().toString().trim();
-            if (!AppShortcut.validTarget(value, google)) { target.setError("Invalid app ID or link"); return; }
+            if (!AppShortcut.validTarget(value, google)) { target.setError(getString(R.string.ui_invalid_app_id_or_link)); return; }
             AppShortcut app = new AppShortcut(name.getText().toString(), value);
             dialog.dismiss();
             pinShortcut(app);
@@ -907,28 +909,28 @@ public final class MainActivity extends Activity {
                 device.kind() == DeviceStore.Kind.GOOGLE_TV)) return;
         boolean saved = shortcuts.pin(device.id(), app);
         showAppsCard();
-        setStatus(saved ? "Pinned · " + app.label() : "Maximum 12 pinned apps");
+        setStatus(saved ? getString(R.string.ui_pinned) + " · " + app.label() : getString(R.string.ui_maximum_12_pinned_apps));
     }
 
     private void manageShortcuts() {
         if (device == null) return;
         List<AppShortcut> apps = shortcuts.load(device.id());
         String[] labels = apps.stream().map(AppShortcut::label).toArray(String[]::new);
-        new AlertDialog.Builder(this).setTitle("Select app to unpin")
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_select_app_to_unpin))
                 .setItems(labels, (dialog, i) -> confirmUnpin(apps.get(i)))
-                .setNegativeButton("Cancel", null).show();
+                .setNegativeButton(getString(R.string.ui_cancel), null).show();
     }
     private void confirmUnpin(AppShortcut app) {
         DeviceStore.Device selected = device;
         if (selected == null) return;
-        new AlertDialog.Builder(this).setTitle("Unpin " + app.label() + "?")
-                .setMessage("Remove shortcut from the watch only.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Unpin", (dialog, i) -> {
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_unpin) + " " + app.label() + "?")
+                .setMessage(getString(R.string.ui_remove_shortcut_from_the_watch_only))
+                .setNegativeButton(getString(R.string.ui_cancel), null)
+                .setPositiveButton(getString(R.string.ui_unpin), (dialog, i) -> {
                     if (device != selected || busy) return;
                     shortcuts.unpin(selected.id(), app.target());
                     showAppsCard();
-                    setStatus("Shortcut removed");
+                    setStatus(getString(R.string.ui_shortcut_removed));
                 }).show();
     }
 
@@ -938,19 +940,19 @@ public final class MainActivity extends Activity {
         String launchTarget = AppShortcut.launchTarget(app.target(),
                 target instanceof GoogleTvBackend && relayIdLaunch(device));
         long epoch = visibilityEpoch;
-        run("Launching " + app.label() + "…", () -> {
+        run(getString(R.string.ui_launching) + " " + app.label() + "…", () -> {
             target.launchApp(launchTarget, () -> epoch == visibilityEpoch);
             Diagnostics.event("APP_LAUNCH", "SENT", -1);
             return true;
         }, ignored -> setStatus(target instanceof GoogleTvBackend
-                ? "Sent · check TV (no launch ACK)" : "Launch request sent"));
+                ? getString(R.string.ui_sent_check_tv_no_launch_ack) : getString(R.string.ui_launch_request_sent)));
     }
 
     private void showDeviceSettings() {
         if (busy || device == null) return;
         DeviceStore.Device selected = device;
         new AlertDialog.Builder(this).setTitle(selected.name())
-                .setItems(new String[]{"Rename device", "Change IP", "Re-pair this TV", "Forget device"},
+                .setItems(new String[]{getString(R.string.ui_rename_device), getString(R.string.ui_change_ip), getString(R.string.ui_re_pair_this_tv), getString(R.string.ui_forget_device)},
                         (dialog, i) -> {
                             if (busy || device != selected) return;
                             switch (i) {
@@ -960,14 +962,14 @@ public final class MainActivity extends Activity {
                                 case 3 -> confirmForgetDevice(selected);
                             }
                         })
-                .setNegativeButton("Back", (dialog, which) -> showSettings()).show();
+                .setNegativeButton(getString(R.string.ui_back), (dialog, which) -> showSettings()).show();
     }
 
     private void confirmForgetDevice(DeviceStore.Device selected) {
-        new AlertDialog.Builder(this).setTitle("Forget " + selected.name() + "?")
-                .setMessage("Remove only this watch's saved pairing. Other devices are kept.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Forget", (dialog, which) -> run("Forgetting device…",
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_forget) + " " + selected.name() + "?")
+                .setMessage(getString(R.string.ui_remove_only_this_watch_s_saved_pairing_o))
+                .setNegativeButton(getString(R.string.ui_cancel), null)
+                .setPositiveButton(getString(R.string.ui_forget), (dialog, which) -> run(getString(R.string.ui_forgetting_device),
                         () -> store.forget(selected.id()), state -> applyRegistry(state, false))).show();
     }
 
@@ -979,25 +981,30 @@ public final class MainActivity extends Activity {
             DeviceStore.Device d = choices.get(i);
             labels[i] = (device != null && device.id().equals(d.id()) ? "● " : "") + d.label();
         }
-        labels[choices.size()] = "+ Add device";
-        new AlertDialog.Builder(this).setTitle("My devices").setItems(labels, (dialog, i) -> {
+        labels[choices.size()] = "+ " + getString(R.string.ui_add_device);
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_my_devices)).setItems(labels, (dialog, i) -> {
             if (i == choices.size()) addDevice();
             else selectDevice(choices.get(i));
-        }).setNegativeButton("Cancel", null).show();
+        }).setNegativeButton(getString(R.string.ui_cancel), null).show();
     }
 
     private void selectDevice(DeviceStore.Device selected) {
-        run("Selecting device…", () -> store.select(selected.id()), state -> applyRegistry(state, false));
+        long epoch = visibilityEpoch;
+        run(getString(R.string.ui_selecting_device), () -> store.select(selected.id()), state -> {
+            applyRegistry(state, false);
+            if (epoch == visibilityEpoch && interactive && activityStarted && device != null)
+                checkConnection();
+        });
     }
 
     private void addDevice() {
-        new AlertDialog.Builder(this).setTitle("Add device")
-                .setItems(new String[]{"Discover Fire TV", "Discover Google TV", "Fire TV · manual IP", "Google TV · manual IP"},
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_add_device))
+                .setItems(new String[]{getString(R.string.ui_discover_fire_tv), getString(R.string.ui_discover_google_tv), "Fire TV · " + getString(R.string.ui_manual_ip), "Google TV · " + getString(R.string.ui_manual_ip)},
                         (d, i) -> {
                             if (i == 0) discover();
                             else if (i == 1) discoverGoogle();
                             else askIp(i == 2 ? DeviceStore.Kind.FIRE_TV : DeviceStore.Kind.GOOGLE_TV, null, false);
-                        }).setNegativeButton("Cancel", null).show();
+                        }).setNegativeButton(getString(R.string.ui_cancel), null).show();
     }
 
     private void renameDevice() {
@@ -1008,10 +1015,10 @@ public final class MainActivity extends Activity {
         name.setText(selected.name());
         name.setSelectAllOnFocus(true);
         name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(50)});
-        new AlertDialog.Builder(this).setTitle("Device name").setView(name)
-                .setNegativeButton("Cancel", null).setPositiveButton("Save", (d, w) -> {
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_device_name)).setView(name)
+                .setNegativeButton(getString(R.string.ui_cancel), null).setPositiveButton(getString(R.string.ui_save), (d, w) -> {
                     DeviceStore.Device renamed = selected.withName(name.getText().toString());
-                    run("Saving name…", () -> store.update(renamed), state -> applyRegistry(state, false));
+                    run(getString(R.string.ui_saving_name), () -> store.update(renamed), state -> applyRegistry(state, false));
                 }).show();
     }
 
@@ -1053,8 +1060,8 @@ public final class MainActivity extends Activity {
             return;
         }
         activate(active);
-        // A selected device isn't necessarily connected. Don't wake the radio for a switch.
-        setStatus("Selected · tap a key");
+        // Startup remains passive. Only an explicit selection warms the transport.
+        setStatus(getString(R.string.ui_selected_tap_a_key));
         if (check) capabilityAttempted.remove(active.id());
         refreshOngoing(true);
     }
@@ -1112,64 +1119,64 @@ public final class MainActivity extends Activity {
         scroll.addView(panel);
         new AlertDialog.Builder(this).setTitle("DBG")
                 .setView(scroll)
-                .setNeutralButton(Diagnostics.enabled() ? "Disable" : "Enable", (d, w) -> {
+                .setNeutralButton(Diagnostics.enabled() ? getString(R.string.ui_disable) : getString(R.string.ui_enable), (d, w) -> {
                     boolean next = !Diagnostics.enabled();
                     if (!next && debugWifi) setDebugWifi(false);
                     Diagnostics.enable(next);
                     getPreferences(MODE_PRIVATE).edit().putBoolean("dbg", next).apply();
                     showDebug();
                 })
-                .setNegativeButton("Refresh", (d, w) -> showDebug())
-                .setPositiveButton("Close", null).show();
+                .setNegativeButton(getString(R.string.ui_refresh), (d, w) -> showDebug())
+                .setPositiveButton(getString(R.string.ui_close), null).show();
     }
 
     private void discover() {
-        run("Discovering DIAL devices…", () -> FireTvDiscovery.scan(wifi), candidates -> {
+        run(getString(R.string.ui_discovering_dial_devices), () -> FireTvDiscovery.scan(wifi), candidates -> {
             if (candidates.isEmpty()) {
-                setStatus("No DIAL replies · try manual IP.");
+                setStatus(getString(R.string.ui_no_dial_replies_try_manual_ip));
                 return;
             }
             String[] labels = new String[candidates.size()];
             for (int i = 0; i < labels.length; i++) labels[i] = candidates.get(i).label();
-            setStatus("Found " + candidates.size() + " DIAL devices.");
-            new AlertDialog.Builder(this).setTitle("Choose Fire TV")
+            setStatus("DIAL · " + candidates.size());
+            new AlertDialog.Builder(this).setTitle(getString(R.string.ui_choose_fire_tv))
                     .setItems(labels, (d, i) -> {
                         String ip = candidates.get(i).ip;
                         DeviceStore.Device previous = registry.at(DeviceStore.Kind.FIRE_TV, ip);
                         if (previous != null) selectDevice(previous);
                         else pairAtIp(DeviceStore.Kind.FIRE_TV, ip, candidates.get(i).name);
-                    }).setNegativeButton("Cancel", null).show();
+                    }).setNegativeButton(getString(R.string.ui_cancel), null).show();
         });
     }
 
     private void discoverGoogle() {
-        run("Discovering Google TV…", () -> GoogleTvDiscovery.scan(getApplicationContext(), wifi), candidates -> {
+        run(getString(R.string.ui_discovering_google_tv), () -> GoogleTvDiscovery.scan(getApplicationContext(), wifi), candidates -> {
             if (candidates.isEmpty()) {
-                setStatus("No Google TV found · try manual IP.");
+                setStatus(getString(R.string.ui_no_google_tv_found_try_manual_ip));
                 return;
             }
             String[] labels = new String[candidates.size()];
             for (int i = 0; i < labels.length; i++) labels[i] = candidates.get(i).label();
-            new AlertDialog.Builder(this).setTitle("Choose Google TV").setItems(labels, (d, i) -> {
+            new AlertDialog.Builder(this).setTitle(getString(R.string.ui_choose_google_tv)).setItems(labels, (d, i) -> {
                 GoogleTvDiscovery.Candidate candidate = candidates.get(i);
                 DeviceStore.Device previous = registry.at(DeviceStore.Kind.GOOGLE_TV, candidate.ip());
                 if (previous != null) selectDevice(previous);
                 else pairAtIp(DeviceStore.Kind.GOOGLE_TV, candidate.ip(), candidate.name());
-            }).setNegativeButton("Cancel", null).show();
+            }).setNegativeButton(getString(R.string.ui_cancel), null).show();
         });
     }
 
     private void pairAtIp(DeviceStore.Kind kind, String ip, String name) {
         if (kind == DeviceStore.Kind.GOOGLE_TV) {
             closeGoogleRemote();
-            run("Requesting Google TV code…", () -> GoogleTvPairing.begin(wifi, ip, name), pairing -> {
-                if (!activityStarted || !interactive) { worker.execute(pairing::close); setStatus("Pairing cancelled. Reopen and retry."); return; }
+            run(getString(R.string.ui_requesting_google_tv_code), () -> GoogleTvPairing.begin(wifi, ip, name), pairing -> {
+                if (!activityStarted || !interactive) { worker.execute(pairing::close); setStatus(getString(R.string.ui_pairing_cancelled_reopen_and_retry)); return; }
                 askGoogleCode(pairing);
             });
         } else {
             run("Wi-Fi / DIAL / TV TLS…", () -> FireTvBackend.inspect(wifi, ip),
                     fingerprint -> {
-                        setStatus("Wi-Fi ready · " + wifi.lastAcquisitionMs() + " ms");
+                        setStatus(getString(R.string.ui_wi_fi_ready) + " · " + wifi.lastAcquisitionMs() + " ms");
                         confirmCertificate(ip, fingerprint, name);
                     });
         }
@@ -1183,7 +1190,7 @@ public final class MainActivity extends Activity {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(16), dp(2), dp(16), dp(4));
-        form.addView(label("Enter the four IP numbers", 12, MUTED));
+        form.addView(label(getString(R.string.ui_enter_the_four_ip_numbers), 12, MUTED));
         EditText[] fields = new EditText[4];
         String[] preset = edit && device != null ? device.ip().split("\\.") : new String[]{"192", "168", "1", ""};
         LinearLayout pair = null;
@@ -1206,7 +1213,7 @@ public final class MainActivity extends Activity {
             field.setGravity(Gravity.CENTER);
             field.setTextSize(18);
             field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(3)});
-            field.setContentDescription("IP address number " + (i + 1));
+            field.setContentDescription(getString(R.string.ui_ip_address_number) + " " + (i + 1));
             field.setHint(i == 3 ? "100" : "0");
             field.setText(preset[i]);
             fields[i] = field;
@@ -1215,8 +1222,8 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) fields[i].setNextFocusForwardId(fields[i + 1].getId());
 
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle((kind == DeviceStore.Kind.FIRE_TV ? "Fire TV" : "Google TV") + " IPv4")
-                .setView(form).setNegativeButton("Cancel", null)
-                .setPositiveButton("Next", null).create();
+                .setView(form).setNegativeButton(getString(R.string.ui_cancel), null)
+                .setPositiveButton(getString(R.string.ui_next), null).create();
         dialog.setOnShowListener(v -> {
             Button next = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             next.setOnClickListener(button -> {
@@ -1224,13 +1231,13 @@ public final class MainActivity extends Activity {
                         fields[0].getText().toString(), fields[1].getText().toString(),
                         fields[2].getText().toString(), fields[3].getText().toString());
                 if (ip == null) {
-                    fields[3].setError("Use four numbers, 0–255, on a private LAN.");
+                    fields[3].setError(getString(R.string.ui_use_four_numbers_0_255_on_a_private_lan));
                     return;
                 }
                 dialog.dismiss();
                 if (edit && device != null) {
                     DeviceStore.Device updated = device.withIp(ip);
-                    run("Saving IP…", () -> store.update(updated), state -> applyRegistry(state, false));
+                    run(getString(R.string.ui_saving_ip), () -> store.update(updated), state -> applyRegistry(state, false));
                 } else {
                     DeviceStore.Device previous = registry.at(kind, ip);
                     if (previous != null) selectDevice(previous);
@@ -1251,13 +1258,11 @@ public final class MainActivity extends Activity {
 
     private void confirmCertificate(String ip, String fingerprint, String name) {
         String formatted = fingerprint.replaceAll("(.{16})(?!$)", "$1\n");
-        new AlertDialog.Builder(this).setTitle("Trust this Fire TV?")
+        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_trust_this_fire_tv))
                 .setMessage(ip + "\nSHA-256:\n" + formatted
-                        + "\n\nOnly continue if this is your TV on a trusted network. "
-                        + "The first connection cannot authenticate its self-signed certificate. "
-                        + "The watch will require this exact certificate after pairing.")
-                .setNegativeButton("Cancel", (d, w) -> setStatus("Pairing cancelled."))
-                .setPositiveButton("Request PIN", (d, w) -> run("Requesting TV PIN…", () -> {
+                        + "\n\n" + getString(R.string.ui_continue_only_on_a_trusted_network_with))
+                .setNegativeButton(getString(R.string.ui_cancel), (d, w) -> setStatus(getString(R.string.ui_pairing_cancelled)))
+                .setPositiveButton(getString(R.string.ui_request_pin), (d, w) -> run(getString(R.string.ui_requesting_tv_pin), () -> {
                     FireTvBackend.requestPin(wifi, ip, fingerprint);
                     return true;
                 }, ignored -> askPin(ip, fingerprint, name))).show();
@@ -1270,7 +1275,7 @@ public final class MainActivity extends Activity {
     }
 
     private void askPin(String ip, String fingerprint, String name) {
-        setStatus("Read PIN from your TV.");
+        setStatus(getString(R.string.ui_read_pin_from_your_tv));
         EditText pin = new EditText(this);
         pin.setSingleLine(true);
         // Single-use code displayed on Fire TV. Keep digits masked without requesting an account password.
@@ -1279,14 +1284,14 @@ public final class MainActivity extends Activity {
         protectPairingCode(pin);
         pin.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4)});
         pin.setHint("0000");
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("TV PIN")
-                .setView(pin).setNegativeButton("Cancel", null)
-                .setPositiveButton("Pair", null).create();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(getString(R.string.ui_tv_pin))
+                .setView(pin).setNegativeButton(getString(R.string.ui_cancel), null)
+                .setPositiveButton(getString(R.string.ui_pair), null).create();
         dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
             String value = pin.getText().toString();
-            if (!value.matches("[0-9]{4}")) { pin.setError("Four digits required"); return; }
+            if (!value.matches("[0-9]{4}")) { pin.setError(getString(R.string.ui_four_digits_required)); return; }
             dialog.dismiss();
-            run("Verifying PIN…", () -> {
+            run(getString(R.string.ui_verifying_pin), () -> {
                 FireTvBackend.Device paired = FireTvBackend.verifyPin(wifi, ip, fingerprint, value);
                 return store.save(DeviceStore.fireTv(paired, name));
             }, state -> applyRegistry(state, true));
@@ -1298,7 +1303,7 @@ public final class MainActivity extends Activity {
         pendingGooglePair = pairing;
         idleHandler.removeCallbacks(wifiIdleRelease);
         idleHandler.postDelayed(googlePairExpiry, 90_000L);
-        setStatus("Read the six-character code from your TV.");
+        setStatus(getString(R.string.ui_read_the_six_character_code_from_your_tv));
         EditText code = new EditText(this);
         protectPairingCode(code);
         code.setSingleLine(true);
@@ -1307,23 +1312,31 @@ public final class MainActivity extends Activity {
         code.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.AllCaps(),
                 new android.text.InputFilter.LengthFilter(6)});
         code.setHint("A1B2C3");
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Google TV code")
-                .setView(code).setNegativeButton("Cancel", null).setPositiveButton("Pair", null).create();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(getString(R.string.ui_google_tv_code))
+                .setView(code).setNegativeButton(getString(R.string.ui_cancel), null).setPositiveButton(getString(R.string.ui_pair), null).create();
         googlePairDialog = dialog;
         dialog.setOnDismissListener(d -> {
-            if (pendingGooglePair == pairing) cancelGooglePair("Pairing cancelled.");
+            if (pendingGooglePair == pairing) cancelGooglePair(getString(R.string.ui_pairing_cancelled));
         });
         dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
             String value = code.getText().toString().trim();
-            if (!value.matches("[0-9A-Fa-f]{6}")) { code.setError("Six hexadecimal characters required."); return; }
+            if (!value.matches("[0-9A-Fa-f]{6}")) { code.setError(getString(R.string.ui_six_hexadecimal_characters_required)); return; }
             pendingGooglePair = null;
             googlePairDialog = null;
             idleHandler.removeCallbacks(googlePairExpiry);
             dialog.dismiss();
-            run("Verifying TV code…", () -> {
+            run(getString(R.string.ui_verifying_tv_code), () -> {
                 try (GoogleTvPairing attempt = pairing) {
                     DeviceStore.Device paired = attempt.finish(value);
-                    DeviceStore.State state = store.save(paired);
+                    DeviceStore.Device old = store.load().at(paired.kind(), paired.ip());
+                    boolean transfer = paired.sameIdentity(old) && relayClient.paired(old.id());
+                    if (transfer) relayClient.transfer(old.id(), paired.id());
+                    DeviceStore.State state;
+                    try { state = store.save(paired); }
+                    catch (Exception failure) {
+                        if (transfer) relayClient.forget(paired.id());
+                        throw failure;
+                    }
                     attempt.retain();
                     return state;
                 }
@@ -1386,29 +1399,22 @@ public final class MainActivity extends Activity {
         RemoteBackend target = backend;
         DeviceStore.Device selected = device;
         if (target == null || selected == null) return;
-        run("Checking connection…", target::capabilities, result -> {
+        run(getString(R.string.ui_checking_connection), target::capabilities, result -> {
             if (target != backend) return;
             capabilityAttempted.add(selected.id());
             rememberCapabilities(result);
-            setStatus("Connected · " + selected.ip());
+            setStatus(getString(R.string.ui_connected) + " · " + selected.ip());
         });
-    }
-
-    private static final class SendResult {
-        final long elapsed;
-        final Set<RemoteKey> learned;
-        SendResult(long elapsed, Set<RemoteKey> learned) { this.elapsed = elapsed; this.learned = learned; }
     }
 
     private void send(RemoteKey key) {
         if (busy || !activityStarted || !interactive || backend == null || !keys.contains(key)) return;
         rotary.clear();
         RemoteBackend target = backend;
-        DeviceStore.Device selected = device;
-        boolean learn = !capabilityAttempted.contains(selected.id())
-                && !getPreferences(MODE_PRIVATE).contains("volume." + selected.id());
+        long tapped = Diagnostics.now();
+        boolean warm = wifi.hasLease();
         long epoch = visibilityEpoch;
-        run("Sending " + key.name() + "…", () -> {
+        run(getString(R.string.ui_sending), () -> {
             long start = Diagnostics.now();
             boolean ok = false;
             long elapsed;
@@ -1419,18 +1425,11 @@ public final class MainActivity extends Activity {
             } finally {
                 Diagnostics.command(target instanceof GoogleTvBackend, key, ok, Diagnostics.now() - start);
             }
-            Set<RemoteKey> learned = null;
-            // Do not probe a TV on launch/switch. Learn once after actual use.
-            if (learn && epoch == visibilityEpoch) {
-                try { learned = target.capabilities(); }
-                catch (Exception e) { Diagnostics.event("CAPABILITIES", e.getClass().getSimpleName(), -1); }
-            }
-            return new SendResult(elapsed, learned);
-        }, result -> {
+            return elapsed;
+        }, elapsed -> {
             if (target != backend) return;
-            if (learn) capabilityAttempted.add(selected.id());
-            rememberCapabilities(result.learned);
-            setStatus((target instanceof GoogleTvBackend ? "Socket sent · " : "Sent · ") + result.elapsed + " ms");
+            Diagnostics.input(target instanceof GoogleTvBackend ? "GTV" : "FIRE", warm, Diagnostics.now() - tapped);
+            setStatus((target instanceof GoogleTvBackend ? getString(R.string.ui_socket_sent) + " · " : getString(R.string.ui_sent) + " · ") + elapsed + " ms");
         });
     }
 
@@ -1468,13 +1467,13 @@ public final class MainActivity extends Activity {
         boolean probe = !keys.contains(key);
         if (probe && getPreferences(MODE_PRIVATE).contains("volume." + device.id())) {
             rotary.clear();
-            setStatus("TV volume unsupported");
+            setStatus(getString(R.string.ui_tv_volume_unsupported));
             return;
         }
         RemoteBackend target = backend;
         long epoch = visibilityEpoch;
         rotaryInFlight = true;
-        run(step > 0 ? "Volume +" : "Volume −", () -> {
+        run(step > 0 ? getString(R.string.ui_volume) + " +" : getString(R.string.ui_volume) + " −", () -> {
             if (epoch != visibilityEpoch) throw new java.io.IOException("Screen inactive.");
             Set<RemoteKey> learned = probe ? target.capabilities() : null;
             if (learned != null && !learned.contains(key)) return new VolumeResult(false, learned);
@@ -1494,10 +1493,10 @@ public final class MainActivity extends Activity {
             rememberCapabilities(result.learned());
             if (!result.sent()) {
                 rotary.clear();
-                setStatus("TV volume unsupported");
+                setStatus(getString(R.string.ui_tv_volume_unsupported));
                 return;
             }
-            setStatus(step > 0 ? "Volume +" : "Volume −");
+            setStatus(step > 0 ? getString(R.string.ui_volume) + " +" : getString(R.string.ui_volume) + " −");
             drainRotary();
         });
     }
@@ -1537,12 +1536,12 @@ public final class MainActivity extends Activity {
                         } else {
                             if (result instanceof GoogleTvPairing orphan) worker.execute(orphan::close);
                             resetRotary();
-                            setStatus("Ready · try again");
+                            setStatus(getString(R.string.ui_ready_try_again));
                         }
                     } catch (RuntimeException error) {
                         resetRotary();
                         Diagnostics.failure("UI_CALLBACK", error, started);
-                        setStatus("Could not update remote. Retry.");
+                        setStatus(getString(R.string.ui_could_not_update_remote_retry));
                     } finally {
                         scheduleIdleRelease();
                     }
@@ -1551,19 +1550,28 @@ public final class MainActivity extends Activity {
                 Diagnostics.failure("OPERATION", e, started);
                 // Deliberately do not log server responses, tokens, PINs or addresses.
                 String error = e instanceof SSLHandshakeException
-                        ? "TLS failed. Check certificate / IP."
+                        ? getString(R.string.ui_tls_failed_check_certificate_ip)
                         : e instanceof java.net.SocketTimeoutException
-                        ? "Timeout. Wake TV and check Wi-Fi."
+                        ? getString(R.string.ui_timeout_wake_tv_and_check_wi_fi)
                         : e instanceof java.net.ConnectException
-                        ? "TV unreachable. Check IP / Wi-Fi."
-                        : e instanceof java.io.IOException && e.getMessage() != null
-                        && e.getMessage().length() < 100
-                        ? e.getMessage() : "Operation failed. Retry or pair again.";
+                        ? getString(R.string.ui_tv_unreachable_check_ip_wi_fi)
+                        : UiText.failure(this, e);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     setBusy(false);
                     resetRotary();
-                    setStatus(epoch == visibilityEpoch ? error : "Ready · try again");
+                    setStatus(epoch == visibilityEpoch ? error : getString(R.string.ui_ready_try_again));
+                    if (e instanceof GoogleTvBackend.StartupTlsFailure && epoch == visibilityEpoch
+                            && activityStarted && interactive && device != null && device.kind() == DeviceStore.Kind.GOOGLE_TV) {
+                        DeviceStore.Device tv = device;
+                        new AlertDialog.Builder(this).setTitle(getString(R.string.ui_session_closed))
+                                .setMessage(getString(R.string.ui_google_tv_may_no_longer_recognize_this_w))
+                                .setNegativeButton(getString(R.string.ui_cancel), null)
+                                .setPositiveButton(getString(R.string.ui_re_pair_this_tv), (d, i) -> {
+                                    if (device == tv && epoch == visibilityEpoch && interactive && !busy)
+                                        pairAtIp(tv.kind(), tv.ip(), tv.name());
+                                }).show();
+                    }
                     scheduleIdleRelease();
                 });
             }
@@ -1601,7 +1609,7 @@ public final class MainActivity extends Activity {
         stopRelayCard();
         resetRotary();
         idleHandler.removeCallbacks(wifiIdleRelease);
-        cancelGooglePair("Pairing cancelled · reopen and retry.");
+        cancelGooglePair(getString(R.string.ui_pairing_cancelled_reopen_and_retry));
         // The debug lease is also foreground & screen-on only.
         if (debugWifi) setDebugWifi(false);
         closeGoogleRemote();
@@ -1670,15 +1678,15 @@ public final class MainActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().remove("ongoing_permission_asked").apply();
         }
         refreshOngoing(true);
-        if (!RemoteOngoing.enabled(this)) setStatus("Ongoing activity stopped");
-        else if (notificationsAllowed()) setStatus("Ongoing activity enabled");
+        if (!RemoteOngoing.enabled(this)) setStatus(getString(R.string.ui_ongoing_activity_stopped));
+        else if (notificationsAllowed()) setStatus(getString(R.string.ui_ongoing_activity_enabled));
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == REQUEST_NOTIFICATIONS) {
             refreshOngoing(false);
-            if (!notificationsAllowed()) setStatus("Allow notifications to keep the remote on your watch face.");
+            if (!notificationsAllowed()) setStatus(getString(R.string.ui_allow_notifications_to_keep_the_remote_o));
             if (page == Page.SETTINGS && !busy) showSettings();
         }
     }
@@ -1719,7 +1727,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         if (isFinishing()) RemoteOngoing.cancel(this);
         stopRelayCard();
-        cancelGooglePair("Pairing cancelled.");
+        cancelGooglePair(getString(R.string.ui_pairing_cancelled));
         closeGoogleRemote();
         idleHandler.removeCallbacks(wifiIdleRelease);
         idleHandler.removeCallbacks(debugWifiExpiry);

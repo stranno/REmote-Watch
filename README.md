@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.8** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.9** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
@@ -65,7 +65,7 @@ snapshot, without a wake lock or background network polling; external changes
 while asleep are not reflected until the next refresh. The existing remote
 protocols and launcher integration remain independent.
 
-A selected TV is remembered, but selecting it does not open a connection.
+Selecting a TV starts a connection check. Restoring the saved selection is passive.
 The watch requests its own saved Wi-Fi network on input, discovery or an
 explicit connection check. It waits up to 20 seconds for acquisition, uses
 only that network, and releases it after 15 seconds of inactivity or immediately
@@ -151,3 +151,17 @@ Fire TV protocol reference: [Firehose Remote](https://github.com/AustrianCanvasS
 and [its protocol documentation](https://github.com/AustrianCanvasSociety/firehose-remote/blob/main/docs/protocol.md).
 This is an independent, unaffiliated project, not a fork. Fire TV and Google TV
 are third-party products.
+
+### Languages and connection diagnostics
+
+The watch follows the system language (English fallback, Spanish, French,
+German, Italian and Portuguese). Technical diagnostics remain in English.
+DBG measures successful key taps through UI re-enablement, grouped by
+whether a Wi-Fi lease already existed. Compare p50 and p95 on the same watch.
+A lease does not guarantee a live TLS session. Volume discovery is deferred
+outside the first navigation command.
+
+If Google TV closes TLS during startup, check the selected TV before confirming
+a new pairing. A closed connection alone cannot prove that the TV forgot
+the watch. Relay credentials can follow a replacement pairing only when
+the saved TV fingerprint matches.

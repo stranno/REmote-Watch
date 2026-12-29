@@ -14,6 +14,15 @@ public final class Diagnostics {
     private static final int SAMPLE_LIMIT = 80;
     private static final ArrayDeque<String> events = new ArrayDeque<>();
     private static final Stats wifi = new Stats(), google = new Stats();
+    private static final java.util.Map<String,Stats> inputTimes = new java.util.TreeMap<>();
+    public static synchronized void input(String transport, boolean lease, long elapsed) {
+        if (!enabled) return;
+        String group = transport + (lease ? " WIFI_LEASE" : " NO_LEASE");
+        Stats stats = inputTimes.computeIfAbsent(group, ignored -> new Stats());
+        if (stats.times.size() == SAMPLE_LIMIT) stats.times.removeFirst();
+        stats.times.addLast(elapsed);
+        event("INPUT_UI", group, elapsed);
+    }
     private static boolean enabled = true;
 
     private Diagnostics() {}
@@ -21,6 +30,7 @@ public final class Diagnostics {
     public static synchronized void enable(boolean value) {
         enabled = value;
         if (!value) {
+            inputTimes.clear();
             events.clear();
             wifi.clear();
             google.clear();
@@ -59,9 +69,9 @@ public final class Diagnostics {
             int i = 0;
             for (long t : times) { sorted[i++] = t; total += t; }
             Arrays.sort(sorted);
-            return String.format(Locale.ROOT, "n=%d · last %d ms\nMean %.1f · p95 %d ms\nFailures %d",
+            return String.format(Locale.ROOT, "n=%d · last %d ms\nMean %.1f · p50 %d · p95 %d ms\nFailures %d",
                     sorted.length, times.getLast(), (double) total / sorted.length,
-                    sorted[(int) Math.ceil(sorted.length * .95) - 1], failures);
+                    sorted[(sorted.length - 1) / 2], sorted[(int) Math.ceil(sorted.length * .95) - 1], failures);
         }
     }
     public static synchronized String snapshot() {
@@ -73,6 +83,8 @@ public final class Diagnostics {
                 mem.getTotalPss() / 1024.0,
                 (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1048576.0,
                 wifi.summary(), google.summary()));
+        inputTimes.forEach((group, stats) -> out.append("Tap to enabled · ").append(group)
+                .append('\n').append(stats.summary()).append('\n'));
         for (String line : events) out.append(line).append('\n');
         return out.toString();
     }

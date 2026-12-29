@@ -115,8 +115,13 @@ public final class GoogleTvBackend implements RemoteBackend {
             Thread reader = new Thread(created::read, "GoogleTV-reader");
             reader.setDaemon(true);
             reader.start();
-            if (!created.started.await(10, TimeUnit.SECONDS) || !created.ready())
-                throw new IOException("Google TV did not start a remote session.");
+            if (!created.started.await(10, TimeUnit.SECONDS))
+                throw new SocketTimeoutException("Remote startup timeout");
+            if (!created.ready()) {
+                if (created.failure instanceof javax.net.ssl.SSLProtocolException)
+                    throw new StartupTlsFailure(created.failure);
+                throw new IOException("Google TV session closed.", created.failure);
+            }
             Diagnostics.event("GTV_REMOTE", "READY FEATURES=" + created.features, Diagnostics.now() - started);
             return created;
         } catch (Exception e) { created.close(); throw e; }
@@ -131,7 +136,13 @@ public final class GoogleTvBackend implements RemoteBackend {
         }
         if (previous != null) previous.closeAsync();
     }
+    /** The watch cannot infer revocation from a TLS alert alone. */
+    public static final class StartupTlsFailure extends IOException {
+        StartupTlsFailure(Throwable cause) { super("Google TV TLS session closed.", cause); }
+    }
+
     private static final class Session {
+        volatile Exception failure;
         final Network network;
         final SSLSocket socket;
         final CountDownLatch started = new CountDownLatch(1);
@@ -182,6 +193,9 @@ public final class GoogleTvBackend implements RemoteBackend {
                     }
                 }
             } catch (Exception error) {
+                failure = error;
+                if (!shutdown.isClosed() && !remoteStarted)
+                    Diagnostics.event("GTV_START", StartupAlert.classify(error), -1);
                 if (!shutdown.isClosed()) Diagnostics.event("GTV_REMOTE", error instanceof SocketTimeoutException
                         ? "IDLE_TIMEOUT" : "READ_" + error.getClass().getSimpleName(), -1);
             } finally { close(); }
