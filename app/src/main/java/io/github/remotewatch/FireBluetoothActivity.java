@@ -47,7 +47,7 @@ public final class FireBluetoothActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        ble = new BleHidBackend(this, ignored -> ui.post(this::refresh));
+        ble = new BleHidBackend(this, () -> ui.post(this::refresh));
         if (saved == null) requestAccess();
     }
 
@@ -111,6 +111,8 @@ public final class FireBluetoothActivity extends Activity {
         status.setGravity(Gravity.CENTER);
         status.setText(switch (last) {
             case OFF -> R.string.ui_enable_bluetooth_and_allow_nearby_device;
+            case IDLE -> R.string.ui_bluetooth_visibility_stopped;
+            case RECONNECT -> R.string.ui_reconnecting_to_fire_tv;
             case WAITING -> R.string.ui_on_fire_tv_search_for_a_game_controller;
             case PAIR -> R.string.ui_confirm_pairing_on_both_devices;
             case APPROVE, CONNECTED -> R.string.ui_fire_tv_bluetooth_beta;
@@ -129,7 +131,7 @@ public final class FireBluetoothActivity extends Activity {
         });
         if (last != State.OFF) {
             button(R.string.ui_pair_another_fire_tv, () -> { ble.disconnect(); ble.pairAnother(); });
-            button(R.string.ui_forget, () -> { ble.forgetApproval(); ble.disconnect(); });
+            if (ble.candidate() != null || last == State.RECONNECT) button(R.string.ui_forget, () -> { ble.forgetApproval(); ble.disconnect(); });
         }
         button(R.string.ui_return_to_wi_fi, this::finish);
         setContentView(scroll);

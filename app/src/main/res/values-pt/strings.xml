@@ -202,4 +202,6 @@
     <string name="ui_pair_another_fire_tv">Vincular outro Fire TV</string>
     <string name="ui_fire_tv_menu">Menu Fire TV</string>
     <string name="ui_return_to_wi_fi">Voltar ao Wi-Fi</string>
+    <string name="ui_bluetooth_visibility_stopped">Visibilidade Bluetooth encerrada</string>
+    <string name="ui_reconnecting_to_fire_tv">A reconectar ao Fire TV…</string>
 </resources>

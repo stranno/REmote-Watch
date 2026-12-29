@@ -145,6 +145,7 @@ public final class RemoteDial extends View {
             RemoteKey key = DialGeometry.RING[i];
             paint.setColor(pressed == key ? ACCENT : key == RemoteKey.MENU ? 0xff31535d : (i % 2 == 0 ? PAD : AUX));
             canvas.drawPath(slices[i], paint);
+            if (!hasAction(key)) continue;
             double angle = Math.toRadians(i * 45);
             float iconRadius = radius * ((key == RemoteKey.UP || key == RemoteKey.DOWN) ? .57f : .68f);
             float x = cx + (float)Math.cos(angle) * iconRadius;

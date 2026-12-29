@@ -1337,7 +1337,14 @@ public final class MainActivity extends Activity {
                     DeviceStore.Device paired = attempt.finish(value);
                     DeviceStore.Device old = store.load().at(paired.kind(), paired.ip());
                     boolean transfer = paired.sameIdentity(old) && relayClient.paired(old.id());
-                    if (transfer) relayClient.transfer(old.id(), paired.id());
+                    if (transfer) {
+                        try { relayClient.transfer(old.id(), paired.id()); }
+                        catch (Exception unavailable) {
+                            // A damaged optional Relay record must not block TV recovery.
+                            relayClient.forget(paired.id());
+                            Diagnostics.event("RELAY", "TRANSFER_FAILED", -1);
+                        }
+                    }
                     DeviceStore.State state;
                     try { state = store.save(paired); }
                     catch (Exception failure) {

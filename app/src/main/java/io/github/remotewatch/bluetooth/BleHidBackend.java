@@ -37,7 +37,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Consumer;
 
 /**
  * A BLE HID peripheral (HOGP), independent of Classic HID; one active host at a time.
@@ -56,7 +55,7 @@ public final class BleHidBackend implements RemoteBackend {
     private final Context context;
     private final BluetoothManager manager;
     private final BluetoothAdapter adapter;
-    private final Consumer<String> status;
+    private final Runnable status;
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final ArrayDeque<BluetoothGattService> serviceQueue = new ArrayDeque<>();
     private BluetoothGattServer server;
@@ -88,7 +87,7 @@ public final class BleHidBackend implements RemoteBackend {
     private final Runnable backgroundExpiry = this::expireBackground;
     private final Runnable setupExpiry = this::expireSetup;
 
-    public BleHidBackend(Context context, Consumer<String> status) {
+    public BleHidBackend(Context context, Runnable status) {
         this.context = context.getApplicationContext();
         manager = this.context.getSystemService(BluetoothManager.class);
         adapter = manager == null ? null : manager.getAdapter();
@@ -96,9 +95,9 @@ public final class BleHidBackend implements RemoteBackend {
         trust = this.context.getSharedPreferences("fire_gamepad_v1", Context.MODE_PRIVATE);
     }
 
-    private void update(String message, String event) {
+    private void update(String event) {
         Diagnostics.event("BLE_HID", event, -1);
-        status.accept(message);
+        status.run();
     }
 
     /** Explicit entry or resume, never a service or process-wide advertising mode. */
@@ -119,29 +118,29 @@ public final class BleHidBackend implements RemoteBackend {
         timer.removeCallbacks(backgroundExpiry);
         if (server != null) {
             if (ready && host == null && advertising == null) waitForHost();
-            else status.accept(checkState());
+            else status.run();
             return;
         }
         try {
             if (manager == null || adapter == null || !adapter.isEnabled()) {
-                update("Enable Bluetooth first", "ADAPTER_OFF"); return;
+                update("ADAPTER_OFF"); return;
             }
             advertiser = adapter.getBluetoothLeAdvertiser();
-            if (advertiser == null) { update("BLE advertising unavailable", "NO_ADVERTISER"); return; }
+            if (advertiser == null) { update("NO_ADVERTISER"); return; }
             expected = rememberedHost();
             listenForSecurity();
             Diagnostics.event("BLE_HID", "REMEMBERED_HOST=" + (expected != null)
                     + " TARGET=" + peerId(expected), -1);
             callback = newCallback();
             server = manager.openGattServer(context, callback);
-            if (server == null) { closeSession(); update("Cannot open BLE server", "GATT_SERVER_REJECTED"); return; }
+            if (server == null) { closeSession(); update("GATT_SERVER_REJECTED"); return; }
             buildServices();
-            update("Registering BLE HID…", "GATT_OPEN");
+            update("GATT_OPEN");
             timer.postDelayed(setupExpiry, 8000L);
             addNext();
         } catch (RuntimeException error) {
             closeSession();
-            update("BLE unavailable · Retry BLE", "OPEN_ERROR " + error.getClass().getSimpleName());
+            update("OPEN_ERROR " + error.getClass().getSimpleName());
         }
     }
 
@@ -180,7 +179,7 @@ public final class BleHidBackend implements RemoteBackend {
             adding = null;
             ready = true;
             timer.removeCallbacks(setupExpiry);
-            update("BLE HID service ready", "SERVICES_READY");
+            update("SERVICES_READY");
             if (expected != null && connectedPeers.contains(expected)) attach(expected, "EXISTING_LINK");
             if (foreground && host == null) waitForHost();
             return;
@@ -189,30 +188,29 @@ public final class BleHidBackend implements RemoteBackend {
         adding = next.getUuid();
         if (!server.addService(next)) {
             closeSession();
-            update("BLE service rejected · Retry BLE", "ADD_SERVICE_REJECTED");
+            update("ADD_SERVICE_REJECTED");
         }
     }
     private synchronized void expireSetup() {
         if (server != null && !ready) {
             closeSession();
-            update("BLE setup timed out · Retry BLE", "SERVICE_TIMEOUT");
+            update("SERVICE_TIMEOUT");
         }
     }
 
     /** Explicit, bounded connectable advertising. Include HID UUID in primary packets. */
     public synchronized void advertise() {
         if (disposed || !foreground) return;
-        if (!ready || server == null) { status.accept("Wait for BLE service or Retry BLE"); return; }
-        if (host != null) { status.accept("Disconnect host before advertising"); return; }
+        if (!ready || server == null) { status.run(); return; }
+        if (host != null) { status.run(); return; }
         // Keep the same advertising window alive across repeat requests; don't
         // change its identity or interrupt a slow TV's discovery.
-        if (advertising != null) { status.accept(checkState()); return; }
+        if (advertising != null) { status.run(); return; }
         AdvertiseCallback next = new AdvertiseCallback() {
             @Override public void onStartSuccess(AdvertiseSettings settings) {
                 synchronized (BleHidBackend.this) {
                     if (advertising != this) return;
-                    update(expected == null ? "BLE visible · pair from TV" : "BLE visible · waiting for paired host",
-                            "ADV_STARTED HID_UUID=1812 GAMEPAD TARGET=" + peerId(expected));
+                    update("ADV_STARTED HID_UUID=1812 GAMEPAD TARGET=" + peerId(expected));
                     timer.removeCallbacks(advertiseExpiry);
                     timer.postDelayed(advertiseExpiry, ADVERTISE_MS);
                 }
@@ -222,7 +220,7 @@ public final class BleHidBackend implements RemoteBackend {
                     if (advertising != this) return;
                     advertising = null;
                     timer.removeCallbacks(advertiseExpiry);
-                    update("BLE advertise failed · " + errorCode, "ADV_FAILED CODE=" + errorCode);
+                    update("ADV_FAILED CODE=" + errorCode);
                 }
             }
         };
@@ -249,14 +247,14 @@ public final class BleHidBackend implements RemoteBackend {
                     .setIncludeDeviceName(!primaryName && nameBytes > 0 && nameBytes <= 29)
                     .build();
             advertiser.startAdvertising(settings, data, scan, next);
-            update("Starting BLE advertising…", "ADV_REQUEST HID_UUID=1812 MODE=FAST TARGET=" + peerId(expected));
+            update("ADV_REQUEST HID_UUID=1812 MODE=FAST TARGET=" + peerId(expected));
         } catch (RuntimeException error) {
             stopAds();
-            update("BLE advertising unavailable", "ADV_ERROR " + error.getClass().getSimpleName());
+            update("ADV_ERROR " + error.getClass().getSimpleName());
         }
     }
     private synchronized void expireAdvertisement() {
-        if (advertising != null) { stopAds(); update("BLE visibility expired", "ADV_EXPIRED"); }
+        if (advertising != null) { stopAds(); update("ADV_EXPIRED"); }
     }
     private void stopAds() {
         timer.removeCallbacks(advertiseExpiry);
@@ -269,10 +267,10 @@ public final class BleHidBackend implements RemoteBackend {
     }
 
     /** Local diagnostic suffix only; never use it to identify or authorize a peer. */
-    private static String peerId(BluetoothDevice d) {
+    private String peerId(BluetoothDevice d) {
         if (d == null) return "none";
-        String address = d.getAddress();
-        return address == null || address.length() < 5 ? "?" : address.substring(address.length() - 5);
+        if (d.equals(host)) return "active";
+        return d.equals(expected) ? "expected" : "other";
     }
 
     private boolean isBonded(BluetoothDevice d) {
@@ -288,7 +286,6 @@ public final class BleHidBackend implements RemoteBackend {
         return d != null && isBonded(d) && trust.getBoolean(approvalKey(d.getAddress()), false);
     }
 
-    public synchronized boolean isRemembered(BluetoothDevice d) { return remembered(d); }
 
     private void revoke(String address) {
         SharedPreferences.Editor edit = trust.edit().remove(approvalKey(address)).remove(cccKey(address));
@@ -344,10 +341,10 @@ public final class BleHidBackend implements RemoteBackend {
     }
 
     public synchronized void reconnectRemembered() {
-        if (refreshTarget != null) { status.accept(checkState()); return; }
+        if (refreshTarget != null) { status.run(); return; }
         if (host != null) {
             if (needsSecurityRefresh()) beginRefresh("USER");
-            else status.accept(checkState());
+            else status.run();
             return;
         }
         if (expected == null) expected = rememberedHost();
@@ -356,7 +353,7 @@ public final class BleHidBackend implements RemoteBackend {
     }
 
     public synchronized void pairAnother() {
-        if (host != null) { status.accept("Disconnect current host first"); return; }
+        if (host != null) { status.run(); return; }
         cancelRefresh();
         cancelPendingReconnect();
 
@@ -368,11 +365,11 @@ public final class BleHidBackend implements RemoteBackend {
     public synchronized void forgetApproval() {
         cancelRefresh();
         BluetoothDevice target = host != null ? host : expected != null ? expected : rememberedHost();
-        if (target == null) { status.accept("No selected BLE host"); return; }
+        if (target == null) { status.run(); return; }
         revoke(target.getAddress());
         if (isHost(target)) approved = null;
         Diagnostics.event("BLE_HID", "SELECTED_APPROVAL_FORGOTTEN", -1);
-        status.accept(checkState());
+        status.run();
     }
 
     private void waitForHost() {
@@ -428,7 +425,7 @@ public final class BleHidBackend implements RemoteBackend {
     private synchronized void expireReconnect() {
         if (reconnectPending != null) {
             cancelPendingReconnect();
-            update(checkState(), "RECONNECT_TIMEOUT");
+            update("RECONNECT_TIMEOUT");
         }
     }
 
@@ -465,13 +462,13 @@ public final class BleHidBackend implements RemoteBackend {
         refreshTarget = target;
         try {
             server.cancelConnection(target);
-            update("Refreshing saved Bluetooth link…", "SECURITY_REFRESH_BEGIN SOURCE=" + source);
+            update("SECURITY_REFRESH_BEGIN SOURCE=" + source);
             // Prefer a real disconnect callback; if Android does not deliver it,
             // still perform one bounded retry after a grace period.
             timer.postDelayed(refreshResume, REFRESH_FALLBACK_MS);
         } catch (RuntimeException error) {
             refreshTarget = null;
-            update("Reconnect BLE to retry", "SECURITY_REFRESH_ERROR " + error.getClass().getSimpleName());
+            update("SECURITY_REFRESH_ERROR " + error.getClass().getSimpleName());
         }
     }
 
@@ -481,7 +478,7 @@ public final class BleHidBackend implements RemoteBackend {
         timer.removeCallbacks(refreshResume);
         if (target == null || !foreground || !ready || server == null
                 || !target.equals(expected) || !remembered(target) || host != null) return;
-        update("Reconnecting saved Bluetooth host…", "SECURITY_REFRESH_RECONNECT");
+        update("SECURITY_REFRESH_RECONNECT");
         waitForHost();
     }
 
@@ -505,7 +502,7 @@ public final class BleHidBackend implements RemoteBackend {
         if (d.equals(reconnectPending)) reconnectPending = null;
         clearReconnectTimers();
         stopAds();
-        update(checkState(), "LINK_CONNECTED SOURCE=" + source + " BONDED=" + bonded()
+        update("LINK_CONNECTED SOURCE=" + source + " BONDED=" + bonded()
                 + " REMEMBERED=" + trusted + " CCC_RESTORED=" + subscribed
                 + " ENCRYPTED_SEEN=" + encryptedPeers.contains(d) + " PEER=" + peerId(d));
     }
@@ -520,7 +517,7 @@ public final class BleHidBackend implements RemoteBackend {
         if (host == null && ready && d.equals(expected) && isBonded(d))
             attach(d, "EXPECTED_GATT_REQUEST");
         if (isHost(d) && encryptedPeers.add(d)) {
-            update(checkState(), "ENCRYPTED_GATT_TRAFFIC");
+            update("ENCRYPTED_GATT_TRAFFIC");
         }
     }
     private final BroadcastReceiver securityReceiver = new BroadcastReceiver() {
@@ -537,12 +534,13 @@ public final class BleHidBackend implements RemoteBackend {
                     }
                     if (isHost(d)) { approved = null; subscribed = false; subscriptionKnown = false; }
                     encryptedPeers.remove(d);
+                    status.run();
                 } else if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(i.getAction())
                         && i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1) == BluetoothDevice.BOND_BONDED
                         && isHost(d) && isBonded(d)) {
                     // Encrypted CCC writes can precede the final system bond broadcast.
                     saveSubscription(d);
-                    update(checkState(), "HOST_BONDED PEER=" + peerId(d));
+                    update("HOST_BONDED PEER=" + peerId(d));
                 } else if (Build.VERSION.SDK_INT >= 36 &&
                         BluetoothDevice.ACTION_ENCRYPTION_CHANGE.equals(i.getAction())
                         && i.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, -1) == BluetoothDevice.TRANSPORT_LE
@@ -551,7 +549,7 @@ public final class BleHidBackend implements RemoteBackend {
                             && i.getIntExtra(BluetoothDevice.EXTRA_ENCRYPTION_STATUS, -1) == 0;
                     if (enabled) encryptedPeers.add(d); else encryptedPeers.remove(d);
                     if (isHost(d)) {
-                        update(checkState(), "LE_ENCRYPTION=" + enabled);
+                        update("LE_ENCRYPTION=" + enabled);
                     }
                     else Diagnostics.event("BLE_HID", "EXPECTED_LE_ENCRYPTION=" + enabled, -1);
                 }
@@ -580,17 +578,14 @@ public final class BleHidBackend implements RemoteBackend {
     }
     private boolean authorized() { return host != null && host.equals(approved) && bonded(); }
     public synchronized BluetoothDevice candidate() { return bonded() ? host : null; }
-    /** Activity may keep its screen awake only during a bounded connection window. */
-    public synchronized boolean connectionPending() {
-        if (!foreground || server == null) return false;
-        if (host != null) return !bonded() || !authorized() || !subscribed || !encryptedPeers.contains(host);
-        return !ready || advertising != null || reconnectPending != null
-                || refreshTarget != null || directRetryTarget != null;
-    }
-
-    public enum State { OFF, WAITING, PAIR, APPROVE, SECURE, SUBSCRIBE, PAUSED, CONNECTED }
+    public enum State { OFF, IDLE, RECONNECT, WAITING, PAIR, APPROVE, SECURE, SUBSCRIBE, PAUSED, CONNECTED }
     public synchronized State state() {
-        if (host == null) return server == null ? State.OFF : State.WAITING;
+        if (host == null) {
+            if (server == null) return State.OFF;
+            if (ready && advertising == null && reconnectPending == null
+                    && refreshTarget == null && directRetryTarget == null) return State.IDLE;
+            return expected == null ? State.WAITING : State.RECONNECT;
+        }
         if (!bonded()) return State.PAIR;
         if (!authorized()) return State.APPROVE;
         if (!encryptedPeers.contains(host)) return State.SECURE;
@@ -598,30 +593,12 @@ public final class BleHidBackend implements RemoteBackend {
         return suspended ? State.PAUSED : State.CONNECTED;
     }
 
-    public synchronized String checkState() {
-        if (host != null) {
-            if (!bonded()) return "BLE linked · complete system pairing";
-            if (!authorized()) return "BLE bonded · approve host";
-            if (!subscribed) {
-                if (subscriptionKnown) return "BLE notifications disabled by host";
-                return encryptedPeers.contains(host) ? "BLE encrypted · waiting for HID subscription"
-                        : "BLE bonded · waiting for encryption and HID";
-            }
-            if (!encryptedPeers.contains(host)) return "BLE encryption unconfirmed · Reconnect BLE";
-            if (suspended) return "BLE host suspended";
-            return "BLE HID connected";
-        }
-        if (refreshTarget != null) return "Refreshing saved Bluetooth link…";
-        if (advertising != null) return expected == null ? "BLE visible · pair from TV"
-                : "Waiting for paired host · …:" + peerId(expected);
-        return ready ? "BLE ready · Make visible" : "BLE unavailable · Retry BLE";
-    }
     public synchronized void approve(BluetoothDevice candidate) throws IOException {
         if (!foreground || !isHost(candidate) || !bonded()) throw new IOException("No bonded BLE host to approve.");
         approved = candidate;
         expected = candidate;
         saveCurrentHost(candidate);
-        update(checkState(), "HOST_APPROVED SUBSCRIBED=" + subscribed + " SAVED=true");
+        update("HOST_APPROVED SUBSCRIBED=" + subscribed + " SAVED=true");
     }
 
     private void clearPeer() {
@@ -641,7 +618,7 @@ public final class BleHidBackend implements RemoteBackend {
         directTried = false;
         BluetoothDevice target = host;
         if (target == null) {
-            status.accept("BLE stopped · Reconnect BLE");
+            status.run();
             return;
         }
         Diagnostics.event("BLE_HID", "USER_DISCONNECT CONNECTED_MS=" + elapsed(), -1);
@@ -649,7 +626,7 @@ public final class BleHidBackend implements RemoteBackend {
         if (server != null) {
             try { server.cancelConnection(target); } catch (RuntimeException ignored) {}
         }
-        status.accept("BLE host disconnected · Make visible");
+        status.run();
     }
     private long elapsed() { return connectedAt < 0 ? -1 : Diagnostics.now() - connectedAt; }
 
@@ -707,11 +684,11 @@ public final class BleHidBackend implements RemoteBackend {
                     if (callback != this || server == null || !added.getUuid().equals(adding)) return;
                     Diagnostics.event("BLE_GATT", "SERVICE_ADDED UUID=" + added.getUuid() + " STATUS=" + result, -1);
                     if (result != BluetoothGatt.GATT_SUCCESS) {
-                        closeSession(); update("BLE service registration failed", "SERVICE_FAILED CODE=" + result);
+                        closeSession(); update("SERVICE_FAILED CODE=" + result);
                         return;
                     }
                     try { addNext(); }
-                    catch (RuntimeException error) { closeSession(); update("BLE setup unavailable", "SERVICE_ERROR"); }
+                    catch (RuntimeException error) { closeSession(); update("SERVICE_ERROR"); }
                 }
             }
             @Override public void onConnectionStateChange(BluetoothDevice d, int result, int state) {
@@ -752,7 +729,7 @@ public final class BleHidBackend implements RemoteBackend {
                             timer.removeCallbacks(reconnectExpiry);
                         }
                         if (isHost(d) && (state == BluetoothProfile.STATE_DISCONNECTED || result != BluetoothGatt.GATT_SUCCESS)) {
-                            update("BLE disconnected · Reconnect paired host", "LINK_DISCONNECTED STATUS=" + result
+                            update("LINK_DISCONNECTED STATUS=" + result
                                     + " CONNECTED_MS=" + elapsed());
                             clearPeer();
                         }
@@ -805,7 +782,7 @@ public final class BleHidBackend implements RemoteBackend {
                             subscribed = value[0] == 1; subscriptionKnown = true;
                             result = BluetoothGatt.GATT_SUCCESS;
                             saveSubscription(d);
-                            update(checkState(), "CCC ENABLED=" + subscribed + " BONDED=" + bonded());
+                            update("CCC ENABLED=" + subscribed + " BONDED=" + bonded());
                         } else result = INVALID_LENGTH;
                     }
                     if (response) respond(d, request, result, offset, null);
@@ -820,7 +797,7 @@ public final class BleHidBackend implements RemoteBackend {
                     if (isHost(d) && c.getUuid().equals(BleHidProtocol.CONTROL_POINT) && !prepared && offset == 0) {
                         if (BleHidProtocol.validControl(value)) {
                             suspended = value[0] == 0; result = BluetoothGatt.GATT_SUCCESS;
-                            update(checkState(), "CONTROL SUSPENDED=" + suspended);
+                            update("CONTROL SUSPENDED=" + suspended);
                         } else result = INVALID_LENGTH;
                     }
                     if (response) respond(d, request, result, offset, null);

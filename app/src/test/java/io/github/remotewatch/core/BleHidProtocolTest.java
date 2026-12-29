@@ -42,4 +42,13 @@ public class BleHidProtocolTest {
         assertFalse(BleHidProtocol.validControl(new byte[]{2}));
         assertFalse(BleHidProtocol.validControl(new byte[]{1,0}));
     }
+
+    @Test public void gamepadPressDoesNotModifyRelease() {
+        assertArrayEquals(new byte[]{0,0,0,0,0}, BleHidProtocol.press(RemoteKey.UP));
+        assertArrayEquals(new byte[]{0,0,8,1,0}, BleHidProtocol.press(RemoteKey.OK));
+        assertArrayEquals(new byte[]{0,0,8,2,0}, BleHidProtocol.press(RemoteKey.BACK));
+        assertArrayEquals(new byte[]{0,0,8,0,2}, BleHidProtocol.press(RemoteKey.MENU));
+        assertArrayEquals(new byte[]{0,0,8,0,0}, BleHidProtocol.neutral());
+        assertThrows(IllegalArgumentException.class, () -> BleHidProtocol.press(RemoteKey.HOME));
+    }
 }
