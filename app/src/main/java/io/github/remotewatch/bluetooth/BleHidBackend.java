@@ -561,10 +561,10 @@ public final class BleHidBackend implements RemoteBackend {
         IntentFilter filter = new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
         if (Build.VERSION.SDK_INT >= 36) filter.addAction(BluetoothDevice.ACTION_ENCRYPTION_CHANGE);
         try {
-            if (Build.VERSION.SDK_INT >= 33)
-                context.registerReceiver(securityReceiver, filter, "android.permission.BLUETOOTH_PRIVILEGED",
-                        null, Context.RECEIVER_EXPORTED);
-            else context.registerReceiver(securityReceiver, filter, "android.permission.BLUETOOTH_PRIVILEGED", null);
+            // Bluetooth runs outside our UID. Only the privileged stack may send these events.
+            androidx.core.content.ContextCompat.registerReceiver(context, securityReceiver, filter,
+                    "android.permission.BLUETOOTH_PRIVILEGED", null,
+                    androidx.core.content.ContextCompat.RECEIVER_EXPORTED);
             listening = true;
         } catch (RuntimeException error) {
             Diagnostics.event("BLE_HID", "SECURITY_RECEIVER_UNAVAILABLE", -1);
