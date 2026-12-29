@@ -10,6 +10,7 @@ import androidx.wear.ongoing.OngoingActivity;
 import androidx.wear.ongoing.Status;
 import android.os.SystemClock;
 import relay.remote.PlaybackWire;
+import io.github.remotewatch.core.OngoingLease;
 
 /** A passive Wear OS entry point. No service, timer, radio lease or wake lock. */
 final class RemoteOngoing {
@@ -26,6 +27,32 @@ final class RemoteOngoing {
     static void setEnabled(Context context, boolean enabled) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).apply();
         if (!enabled) cancel(context);
+        else beginSession(context);
+    }
+
+    static boolean sessionEnded(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("session_ended", false);
+    }
+
+    static void beginSession(Context context) {
+        if (sessionEnded(context)) context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().remove("session_ended").apply();
+    }
+
+    static void endSession(Context context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean("session_ended", true).apply();
+        cancel(context);
+    }
+
+    static int idleMinutes(Context context) {
+        return OngoingLease.validMinutes(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getInt("idle_minutes", OngoingLease.DEFAULT_MINUTES));
+    }
+
+    static void setIdleMinutes(Context context, int minutes) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt("idle_minutes", OngoingLease.validMinutes(minutes)).apply();
     }
 
     static void cancel(Context context) {
@@ -33,14 +60,12 @@ final class RemoteOngoing {
         if (manager != null) manager.cancel(ID);
     }
 
-    static void publish(Context context, String name) { publish(context, name, null); }
-
-    static void publishPlayback(Context context, String name, PlaybackWire.Snapshot snapshot) {
-        publish(context, name, snapshot);
-    }
-
-    private static void publish(Context context, String name, PlaybackWire.Snapshot snapshot) {
-        if (!enabled(context)) return;
+    static void publish(Context context, String name, PlaybackWire.Snapshot snapshot,
+                        long remaining, long timeoutMs) {
+        if (!enabled(context) || sessionEnded(context) || timeoutMs <= 0) {
+            cancel(context);
+            return;
+        }
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null || !manager.areNotificationsEnabled()) return;
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Remote session",
@@ -65,6 +90,7 @@ final class RemoteOngoing {
                 .setContentIntent(touch)
                 .setDeleteIntent(stop)
                 .setOngoing(true)
+                .setTimeoutAfter(timeoutMs)
                 .setOnlyAlertOnce(true)
                 .setLocalOnly(true)
                 .setShowWhen(false)
@@ -74,8 +100,7 @@ final class RemoteOngoing {
                 .setStaticIcon(R.drawable.ic_remote_status)
                 .setTouchIntent(touch);
         if (snapshot != null) {
-            long remaining = snapshot.remaining(0);
-            if (remaining >= 0 && snapshot.state == PlaybackWire.State.PLAYING) {
+            if (remaining > 0 && snapshot.state == PlaybackWire.State.PLAYING) {
                 String finish = android.text.format.DateFormat.getTimeFormat(context)
                         .format(new java.util.Date(System.currentTimeMillis() + remaining));
                 notification.setContentText(name + " · ≈ end " + finish);

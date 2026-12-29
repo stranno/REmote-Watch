@@ -287,3 +287,14 @@ Amazon Fire TV Stick (including older Fire OS), TCL Google TV, and Relay.
   overlay with watch playback, pause/resume, test MKV chapter seek, screen
   off/on, switch TV, revoke pairing, confirm TLS failure if identity changes.
   Preserve existing launch links, keys, Wi-Fi policy and signing.
+
+## v0.1.7 — Expiring Ongoing session
+- Native notification timeout, default 15 minutes after the last remote use
+  (1/5/10/15/30/60 configurable). A playing Relay snapshot uses the estimated
+  finish plus five minutes, capped at 24 hours per snapshot. Paused, unknown,
+  failed or ended playback falls back to the last interaction's idle deadline.
+- Closing a finishing Activity or End session cancels the notification;
+  End session does not disable the feature permanently. Real use starts a
+  new session. OS process termination need not deliver a lifecycle callback,
+  so the native timeout remains the safety net.
+- No service, alarm, additional Wi-Fi requests, polling or wakelocks.

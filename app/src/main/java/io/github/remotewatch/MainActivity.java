@@ -30,6 +30,7 @@ import android.text.TextUtils;
 import io.github.remotewatch.core.AppShortcut;
 import io.github.remotewatch.core.CardSwipe;
 import io.github.remotewatch.core.RelayPlaybackClient;
+import io.github.remotewatch.core.OngoingLease;
 import relay.remote.PlaybackWire;
 import android.os.SystemClock;
 import android.widget.ProgressBar;
@@ -88,6 +89,10 @@ public final class MainActivity extends Activity {
     private final Handler idleHandler = new Handler(Looper.getMainLooper());
     private RelayPlaybackClient relayClient;
     private PlaybackWire.Snapshot relaySnapshot;
+    // Keep the last Ongoing estimate independent of the visible Relay card.
+    private final OngoingLease ongoingLease = new OngoingLease();
+    private PlaybackWire.Snapshot ongoingSnapshot;
+    private long ongoingPublishedAt = -1;
     private long relayReceivedAt;
     private volatile long relayGeneration;
     private boolean relayInFlight, relayResumed;
@@ -142,6 +147,8 @@ public final class MainActivity extends Activity {
         super.onCreate(bundle);
         Diagnostics.enable(getPreferences(MODE_PRIVATE).getBoolean("dbg", true));
         Diagnostics.event("APP", "START", -1);
+        RemoteOngoing.beginSession(this);
+        ongoingLease.touch(SystemClock.elapsedRealtime());
         store = new DeviceStore(getApplicationContext());
         shortcuts = new ShortcutStore(getApplicationContext());
         wifi = new WifiSession(getApplicationContext());
@@ -525,7 +532,10 @@ public final class MainActivity extends Activity {
                 if (snapshot != null) {
                     relaySnapshot = snapshot;
                     relayReceivedAt = SystemClock.elapsedRealtime();
-                    if (notificationsAllowed()) RemoteOngoing.publishPlayback(this, selected.name(), snapshot);
+                    ongoingSnapshot = snapshot;
+                    ongoingLease.observe(relayReceivedAt, snapshot.state == PlaybackWire.State.PLAYING,
+                            snapshot.remaining(0));
+                    refreshOngoing(false);
                     idleHandler.removeCallbacks(relayTick);
                     idleHandler.post(relayTick);
                     scheduleRelayPoll(RELAY_POLL_MS);
@@ -533,6 +543,8 @@ public final class MainActivity extends Activity {
                     relaySnapshot = null;
                     idleHandler.removeCallbacks(relayTick);
                     // Do not repeatedly wake Wi-Fi when the TV is not playing or is unreachable.
+                    ongoingSnapshot = null;
+                    ongoingLease.clearPlayback();
                     refreshOngoing(false);
                 }
                 renderRelayCard();
@@ -676,8 +688,16 @@ public final class MainActivity extends Activity {
         fullButton("Check connection", this::checkConnection);
         fullButton("Manage device", this::showDeviceSettings);
         String ongoing = RemoteOngoing.enabled(this) && notificationsAllowed()
-                ? "Stop ongoing activity" : "Keep remote on watch";
+                ? "Ongoing activity · On" : "Ongoing activity · Off";
         fullButton(ongoing, () -> { toggleOngoing(); showSettings(); });
+        fullButton("Ongoing timeout · " + RemoteOngoing.idleMinutes(this) + " min", this::chooseOngoingTimeout);
+        fullButton("End session now", () -> {
+            RemoteOngoing.endSession(this);
+            ongoingSnapshot = null;
+            ongoingLease.clearPlayback();
+            setStatus("Ongoing session ended");
+            showSettings();
+        });
         boolean reversed = getPreferences(MODE_PRIVATE).getBoolean("reverse_rotary", false);
         fullButton(reversed ? "Reverse crown · On" : "Reverse crown · Off", () -> {
             getPreferences(MODE_PRIVATE).edit().putBoolean("reverse_rotary", !reversed).apply();
@@ -686,6 +706,23 @@ public final class MainActivity extends Activity {
         });
         fullButton("Gestures", this::showGestureSettings);
         fullButton("DBG", this::showDebug);
+    }
+
+    private void chooseOngoingTimeout() {
+        int[] values = OngoingLease.minutes();
+        String[] labels = new String[values.length];
+        int selected = 0;
+        for (int i = 0; i < values.length; i++) {
+            labels[i] = values[i] + " min";
+            if (values[i] == RemoteOngoing.idleMinutes(this)) selected = i;
+        }
+        new AlertDialog.Builder(this).setTitle("Remote · idle timeout")
+                .setSingleChoiceItems(labels, selected, (dialog, index) -> {
+                    dialog.dismiss();
+                    RemoteOngoing.setIdleMinutes(this, values[index]);
+                    refreshOngoing(false);
+                    showSettings();
+                }).setNegativeButton("Cancel", null).show();
     }
 
     private void showGestureSettings() {
@@ -1003,6 +1040,8 @@ public final class MainActivity extends Activity {
             device = null;
             backend = null;
             keys = FireTvBackend.basicKeys();
+            ongoingSnapshot = null;
+            ongoingLease.clearPlayback();
             RemoteOngoing.cancel(this);
             showSetup();
             return;
@@ -1296,6 +1335,11 @@ public final class MainActivity extends Activity {
     private void activate(DeviceStore.Device paired) {
         resetRotary();
         closeGoogleRemote();
+        if (device == null || !device.id().equals(paired.id())) {
+            ongoingSnapshot = null;
+            ongoingLease.clearPlayback();
+            ongoingLease.touch(SystemClock.elapsedRealtime());
+        }
         device = paired;
         if (paired.kind() == DeviceStore.Kind.FIRE_TV) {
             backend = new FireTvBackend(wifi, paired.fireTv());
@@ -1383,6 +1427,7 @@ public final class MainActivity extends Activity {
                 || !rotaryPage() || !hasWindowFocus() || device == null)
             return super.dispatchGenericMotionEvent(event);
         if (!activityStarted || !interactive || (busy && !rotaryInFlight)) return true;
+        ongoingInteraction();
         long now = Diagnostics.now();
         if (now - lastRotaryAt > ROTARY_PENDING_MS) rotary.clear();
         lastRotaryAt = now;
@@ -1549,11 +1594,40 @@ public final class MainActivity extends Activity {
                 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
     }
 
+    @Override public void onUserInteraction() {
+        super.onUserInteraction();
+        ongoingInteraction();
+    }
+
+    private void ongoingInteraction() {
+        if (!activityStarted || !interactive || !relayResumed) return;
+        long now = SystemClock.elapsedRealtime();
+        ongoingLease.touch(now);
+        boolean ended = RemoteOngoing.sessionEnded(this);
+        if (ended) {
+            // An explicit new input starts a new session, never a playback poll.
+            ongoingSnapshot = null;
+            ongoingLease.clearPlayback();
+            RemoteOngoing.beginSession(this);
+        }
+        // Avoid notification churn during a burst of touches/crown steps.
+        if (ended || ongoingPublishedAt < 0 || now - ongoingPublishedAt >= 2000) refreshOngoing(false);
+    }
+
     private void refreshOngoing(boolean mayAsk) {
         if (device == null || !RemoteOngoing.enabled(this)) {
             RemoteOngoing.cancel(this);
+        } else if (!activityStarted || !interactive || !relayResumed || RemoteOngoing.sessionEnded(this)) {
+            return;
         } else if (notificationsAllowed()) {
-            RemoteOngoing.publish(this, device.name());
+            long now = SystemClock.elapsedRealtime();
+            long timeout = ongoingLease.timeout(now, RemoteOngoing.idleMinutes(this));
+            long remaining = ongoingLease.playbackRemaining(now);
+            PlaybackWire.Snapshot snapshot = ongoingSnapshot;
+            if (snapshot != null && snapshot.state == PlaybackWire.State.PLAYING && remaining < 0)
+                snapshot = null;
+            RemoteOngoing.publish(this, device.name(), snapshot, remaining, timeout);
+            ongoingPublishedAt = now;
         } else if (mayAsk && activityStarted && interactive
                 && !getPreferences(MODE_PRIVATE).getBoolean("ongoing_permission_asked", false)) {
             getPreferences(MODE_PRIVATE).edit().putBoolean("ongoing_permission_asked", true).apply();
@@ -1590,7 +1664,6 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenState, filter, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(screenState, filter);
         updateInteractive(isScreenInteractive());
-        if (device != null) refreshOngoing(false);
     }
 
     @Override protected void onResume() {
@@ -1617,6 +1690,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (isFinishing()) RemoteOngoing.cancel(this);
         stopRelayCard();
         cancelGooglePair("Pairing cancelled.");
         closeGoogleRemote();
