@@ -696,6 +696,8 @@ public final class MainActivity extends Activity {
         addStatus(statusMessage);
         fullButton(getString(R.string.ui_check_connection), this::checkConnection);
         fullButton(getString(R.string.ui_manage_device), this::showDeviceSettings);
+        if (device.kind() == DeviceStore.Kind.FIRE_TV)
+            fullButton(getString(R.string.ui_fire_tv_bluetooth_beta), this::fireBluetooth);
         String ongoing = RemoteOngoing.enabled(this) && notificationsAllowed()
                 ? getString(R.string.ui_ongoing_activity) + " · " + getString(R.string.ui_on) : getString(R.string.ui_ongoing_activity) + " · " + getString(R.string.ui_off);
         fullButton(ongoing, () -> { toggleOngoing(); showSettings(); });
@@ -997,12 +999,17 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void fireBluetooth() {
+        startActivity(new Intent(this, FireBluetoothActivity.class));
+    }
+
     private void addDevice() {
         new AlertDialog.Builder(this).setTitle(getString(R.string.ui_add_device))
-                .setItems(new String[]{getString(R.string.ui_discover_fire_tv), getString(R.string.ui_discover_google_tv), "Fire TV · " + getString(R.string.ui_manual_ip), "Google TV · " + getString(R.string.ui_manual_ip)},
+                .setItems(new String[]{getString(R.string.ui_discover_fire_tv), getString(R.string.ui_discover_google_tv), "Fire TV · " + getString(R.string.ui_manual_ip), "Google TV · " + getString(R.string.ui_manual_ip), getString(R.string.ui_fire_tv_bluetooth_beta)},
                         (d, i) -> {
                             if (i == 0) discover();
                             else if (i == 1) discoverGoogle();
+                            else if (i == 4) fireBluetooth();
                             else askIp(i == 2 ? DeviceStore.Kind.FIRE_TV : DeviceStore.Kind.GOOGLE_TV, null, false);
                         }).setNegativeButton(getString(R.string.ui_cancel), null).show();
     }

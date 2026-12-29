@@ -191,4 +191,15 @@
     <string name="ui_ip_already_in_use">IP already in use.</string>
     <string name="ui_re_pair_relay">Re-pair Relay</string>
     <string name="ui_link">link</string>
+    <string name="ui_fire_tv_bluetooth_beta">Fire TV · Bluetooth (Beta)</string>
+    <string name="ui_enable_bluetooth_and_allow_nearby_device">Enable Bluetooth and allow nearby devices</string>
+    <string name="ui_on_fire_tv_search_for_a_game_controller">On Fire TV, search for a game controller and select the watch.</string>
+    <string name="ui_confirm_pairing_on_both_devices">Confirm pairing on both devices</string>
+    <string name="ui_approve_this_fire_tv">Approve this Fire TV?</string>
+    <string name="ui_waiting_for_encryption">Waiting for encryption</string>
+    <string name="ui_waiting_for_hid_subscription">Waiting for HID subscription</string>
+    <string name="ui_retry_bluetooth">Retry Bluetooth</string>
+    <string name="ui_pair_another_fire_tv">Pair another Fire TV</string>
+    <string name="ui_fire_tv_menu">Fire TV menu</string>
+    <string name="ui_return_to_wi_fi">Return to Wi-Fi</string>
 </resources>

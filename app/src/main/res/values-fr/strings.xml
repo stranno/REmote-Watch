@@ -191,4 +191,15 @@
     <string name="ui_ip_already_in_use">IP déjà utilisée.</string>
     <string name="ui_re_pair_relay">Réassociez Relay</string>
     <string name="ui_link">lien</string>
+    <string name="ui_fire_tv_bluetooth_beta">Fire TV · Bluetooth (bêta)</string>
+    <string name="ui_enable_bluetooth_and_allow_nearby_device">Activez Bluetooth et autorisez les appareils à proximité</string>
+    <string name="ui_on_fire_tv_search_for_a_game_controller">Sur Fire TV, recherchez une manette et choisissez la montre.</string>
+    <string name="ui_confirm_pairing_on_both_devices">Confirmez sur les deux appareils</string>
+    <string name="ui_approve_this_fire_tv">Autoriser ce Fire TV ?</string>
+    <string name="ui_waiting_for_encryption">En attente du chiffrement</string>
+    <string name="ui_waiting_for_hid_subscription">En attente de l’abonnement HID</string>
+    <string name="ui_retry_bluetooth">Réessayer Bluetooth</string>
+    <string name="ui_pair_another_fire_tv">Associer un autre Fire TV</string>
+    <string name="ui_fire_tv_menu">Menu Fire TV</string>
+    <string name="ui_return_to_wi_fi">Retour au Wi-Fi</string>
 </resources>
