@@ -82,8 +82,11 @@ system-paired, use **Approve bonded host** on the watch; controls are disabled
 at the backend until an encrypted subscription and explicit approval are present.
 Start another visibility window with **Make BLE visible**. Old bonds/cache may
 need removal on the TV, but do not delete the watch's companion-phone bond.
-Leaving the activity stops advertising immediately, permits a 30-second system
-pairing dialog grace, then closes the GATT server. This is a feasibility build:
+Leaving the activity stops advertising and blocks new input immediately. An
+approved, subscribed and encrypted session gets a ten-minute grace period.
+Other sessions get 30 seconds. Wear OS can still end the process. Closing
+the activity or switching transports ends the session. If encryption is
+unconfirmed, use Reconnect BLE to retry manually. This is a feasibility build:
 Wear OS may reject advertising or hosting the standard HID service, and TV
 discovery filters may require a GAP Appearance that the public advertising API
 cannot set. No claim of TV compatibility or Bluetooth qualification yet.
