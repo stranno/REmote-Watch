@@ -2,7 +2,7 @@
 
 A standalone, local-network Wear OS remote for television and playback devices.
 
-**v0.1.16** — Fire TV and Google TV / Android TV, with multiple saved devices.
+**v0.1.17** — Fire TV and Google TV / Android TV, with multiple saved devices.
 Discover a TV on Wi-Fi or enter its private IPv4 address, then pair using its
 on-screen code. The home card is a full circular remote: eight sectors for
 directions, Back, Home, Cards and play/pause, plus OK in the centre.
@@ -202,3 +202,16 @@ When duration is known, the perimeter arc shows the fraction already played.
 Remaining time, estimated end and playback controls appear first. Scroll for
 position, chapters when available, and Settings · Relay to re-pair or forget.
 The current protocol provides neither a media title nor arbitrary relative seeks.
+
+### Audio and subtitle selection (Relay 0.1.27 or newer)
+
+Start playback, open Cards → Relay and scroll to Audio or Subtitles. Tap
+a supported track to select it or choose Subtitles off. Reopen to see
+the active selection. Available metadata includes the language, codec,
+channel count and roles such as forced subtitles or commentary. Entries
+are numbered within the chosen type. Track titles and subtitle data stay
+on the TV. Lists are requested on demand, in pages of 24 up to 120 per type.
+
+Selections apply to the current player. If the episode, track list or
+selection changes on the TV, refresh and reopen the menu. The existing
+pairing and playback commands still work with Relay 0.1.26.

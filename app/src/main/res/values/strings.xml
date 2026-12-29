@@ -211,4 +211,18 @@
     <string name="accent_white">White</string>
     <string name="edit_favorite">Edit favorite</string>
     <string name="favorite_conflict">Could not save. Check for duplicates.</string>
+    <string name="tracks_audio">Audio</string>
+    <string name="tracks_text">Subtitles</string>
+    <string name="tracks_off">Subtitles off</string>
+    <string name="tracks_und">Unknown language</string>
+    <string name="tracks_forced">Forced</string>
+    <string name="tracks_comment">Commentary</string>
+    <string name="tracks_description">Audio description</string>
+    <string name="tracks_cc">Captions</string>
+    <string name="tracks_channels">%1$d channels</string>
+    <string name="tracks_empty">No supported tracks</string>
+    <string name="tracks_update">Retry or update Relay to 0.1.27+</string>
+    <string name="tracks_changed">Tracks changed. Refresh.</string>
+    <string name="tracks_accepted">Selection sent</string>
+    <string name="tracks_limit">More than 120 tracks. Choose on TV.</string>
 </resources>

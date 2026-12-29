@@ -211,4 +211,18 @@
     <string name="accent_white">Blanco</string>
     <string name="edit_favorite">Editar favorito</string>
     <string name="favorite_conflict">No se pudo guardar. Comprueba los duplicados.</string>
+    <string name="tracks_audio">Audio</string>
+    <string name="tracks_text">Subtítulos</string>
+    <string name="tracks_off">Sin subtítulos</string>
+    <string name="tracks_und">Sin idioma</string>
+    <string name="tracks_forced">Forzados</string>
+    <string name="tracks_comment">Comentarios</string>
+    <string name="tracks_description">Audiodescripción</string>
+    <string name="tracks_cc">Para sordos</string>
+    <string name="tracks_channels">%1$d canales</string>
+    <string name="tracks_empty">Sin pistas compatibles</string>
+    <string name="tracks_update">Reintenta o actualiza Relay a 0.1.27+</string>
+    <string name="tracks_changed">Han cambiado las pistas. Actualiza.</string>
+    <string name="tracks_accepted">Selección enviada</string>
+    <string name="tracks_limit">Más de 120 pistas. Elige en la TV.</string>
 </resources>

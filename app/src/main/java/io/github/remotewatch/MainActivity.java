@@ -32,6 +32,7 @@ import io.github.remotewatch.core.CardSwipe;
 import io.github.remotewatch.core.RelayPlaybackClient;
 import io.github.remotewatch.core.OngoingLease;
 import relay.remote.PlaybackWire;
+import relay.remote.TrackWire;
 import android.os.SystemClock;
 import io.github.remotewatch.ui.RelayArc;
 import io.github.remotewatch.core.PlaybackDisplay;
@@ -120,7 +121,8 @@ public final class MainActivity extends Activity {
     private boolean relayInFlight, relayResumed;
     private TextView relayLeft, relayEnd, relayPosition;
     private RelayArc relayProgress;
-    private Button relayToggle, relayChapters, relayRefresh;
+    private Button relayToggle, relayChapters, relayRefresh, audioTracks, textTracks;
+    private AlertDialog trackPicker;
     private String relayNotice = "";
     private static final long RELAY_POLL_MS = 12_000;
     private final Runnable relayPoll = () -> relayRequest("STATE", null, -1);
@@ -475,6 +477,10 @@ public final class MainActivity extends Activity {
 
     private void stopRelayCard() {
         relayGeneration++;
+        if (trackPicker != null) {
+            trackPicker.dismiss();
+            trackPicker = null;
+        }
         idleHandler.removeCallbacks(relayPoll);
         idleHandler.removeCallbacks(relayTick);
         relaySnapshot = null;
@@ -519,6 +525,14 @@ public final class MainActivity extends Activity {
             relayPosition.setVisibility(View.GONE);
             relayLeft.setVisibility(View.GONE);
             relayEnd.setVisibility(View.GONE);
+        }
+        fullButton(getString(R.string.tracks_audio), () -> loadTracks(TrackWire.Kind.AUDIO));
+        audioTracks = buttons.get(buttons.size() - 1);
+        fullButton(getString(R.string.tracks_text), () -> loadTracks(TrackWire.Kind.TEXT));
+        textTracks = buttons.get(buttons.size() - 1);
+        if (!paired) {
+            audioTracks.setVisibility(View.GONE);
+            textTracks.setVisibility(View.GONE);
         }
         fullButton(getString(R.string.ui_chapters), this::showRelayChapters);
         relayChapters = buttons.get(buttons.size() - 1);
@@ -572,6 +586,8 @@ public final class MainActivity extends Activity {
                 UiText.state(this, value.state) + " · " + (age / 1000) + " s");
         relayToggle.setText(value != null && value.playWhenReady ? getString(R.string.ui_pause) : getString(R.string.ui_play));
         relayToggle.setContentDescription(relayToggle.getText() + " Relay");
+        audioTracks.setEnabled(fresh && !relayInFlight && !busy);
+        textTracks.setEnabled(fresh && !relayInFlight && !busy);
         relayToggle.setEnabled(fresh && !relayInFlight && !busy);
         int count = value == null ? 0 : value.chapters().length;
         relayChapters.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
@@ -586,7 +602,80 @@ public final class MainActivity extends Activity {
         if (relayCardActive() && relayClient.paired(device.id())) idleHandler.postDelayed(relayPoll, delay);
     }
 
+    private record TrackAction(TrackWire.Kind kind, String revision, int index) {}
+
+    private void loadTracks(TrackWire.Kind kind) {
+        PlaybackWire.Snapshot current = relaySnapshot;
+        if (current == null || busy || relayInFlight || relayAge() > PlaybackWire.MAX_ESTIMATE_MS) return;
+        relayRequest("TRACKS", current.session, -1, new TrackAction(kind, "-", -1));
+    }
+
+    private String trackLabel(int number, TrackWire.Row track) {
+        java.util.Locale locale = getResources().getConfiguration().getLocales().get(0);
+        String language = "und".equalsIgnoreCase(track.language()) ? getString(R.string.tracks_und)
+                : java.util.Locale.forLanguageTag(track.language()).getDisplayName(locale);
+        if (language.isEmpty()) language = track.language();
+        StringBuilder label = new StringBuilder().append(number).append(" · ").append(language);
+        if (!track.codec().equals("-")) label.append(" · ").append(track.codec());
+        if (track.channels() > 0) label.append(" · ").append(getString(R.string.tracks_channels, track.channels()));
+        if ((track.flags() & TrackWire.FORCED) != 0) label.append(" · ").append(getString(R.string.tracks_forced));
+        if ((track.flags() & TrackWire.COMMENTARY) != 0) label.append(" · ").append(getString(R.string.tracks_comment));
+        if ((track.flags() & TrackWire.DESCRIPTION) != 0) label.append(" · ").append(getString(R.string.tracks_description));
+        if ((track.flags() & TrackWire.CAPTIONS) != 0) label.append(" · ").append(getString(R.string.tracks_cc));
+        return label.toString();
+    }
+
+    private void showTrackPicker(String session, TrackWire.Kind kind, TrackWire.Page menu) {
+        if (menu.rows().isEmpty()) {
+            relayNotice = getString(R.string.tracks_empty);
+            scheduleRelayPoll(RELAY_POLL_MS);
+            return;
+        }
+        boolean text = kind == TrackWire.Kind.TEXT;
+        int offset = text ? 1 : 0;
+        String[] labels = new String[menu.total() + offset];
+        int active = text ? 0 : -1;
+        if (text) labels[0] = getString(R.string.tracks_off);
+        for (int i = 0; i < menu.total(); i++) {
+            TrackWire.Row row = menu.rows().get(i);
+            labels[i + offset] = trackLabel(i + 1, row);
+            if (row.selected()) active = i + offset;
+        }
+        android.widget.ArrayAdapter<String> items = new android.widget.ArrayAdapter<>(
+                this, android.R.layout.simple_list_item_single_choice, labels) {
+            @Override public View getView(int position, View recycled, android.view.ViewGroup parent) {
+                TextView row = (TextView) super.getView(position, recycled, parent);
+                row.setSingleLine(false);
+                row.setTextSize(13);
+                row.setMinHeight(dp(48));
+                row.setPaddingRelative(dp(8), dp(6), dp(8), dp(6));
+                row.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, -2));
+                return row;
+            }
+        };
+        long generation = relayGeneration;
+        AlertDialog picker = new AlertDialog.Builder(this)
+                .setTitle(text ? R.string.tracks_text : R.string.tracks_audio)
+                .setSingleChoiceItems(items, active, (dialog, pos) -> {
+                    if (generation == relayGeneration && relayCardActive() && relaySnapshot != null
+                            && session.equals(relaySnapshot.session) && !busy && !relayInFlight) {
+                        relayRequest("SELECT", session, -1, new TrackAction(kind, menu.revision(), pos + 1 - offset));
+                    }
+                    dialog.dismiss();
+                }).setNegativeButton(R.string.ui_cancel, null).create();
+        trackPicker = picker;
+        picker.setOnDismissListener(d -> {
+            if (trackPicker == picker) trackPicker = null;
+            if (generation == relayGeneration && !relayInFlight) scheduleRelayPoll(0);
+        });
+        picker.show();
+    }
+
     private void relayRequest(String verb, String session, long chapter) {
+        relayRequest(verb, session, chapter, null);
+    }
+
+    private void relayRequest(String verb, String session, long chapter, TrackAction action) {
         if (!relayCardActive() || !relayClient.paired(device.id()) || relayInFlight) return;
         if (busy) {
             if ("STATE".equals(verb)) scheduleRelayPoll(1000);
@@ -602,21 +691,33 @@ public final class MainActivity extends Activity {
         worker.execute(() -> {
             long started = Diagnostics.now();
             PlaybackWire.Snapshot result = null;
+            TrackWire.Page menu = null;
             String errorText = null;
             try {
                 if (generation != relayGeneration || epoch != visibilityEpoch) throw new java.io.IOException("Inactive");
-                result = relayClient.request(selected.id(), selected.ip(), verb, session, chapter,
-                        () -> generation == relayGeneration && epoch == visibilityEpoch);
+                io.github.remotewatch.core.CommandGuard guard =
+                        () -> generation == relayGeneration && epoch == visibilityEpoch;
+                if (action == null)
+                    result = relayClient.request(selected.id(), selected.ip(), verb, session, chapter, guard);
+                else if (action.index() < 0)
+                    menu = relayClient.tracks(selected.id(), selected.ip(), session, action.kind(), guard);
+                else
+                    result = relayClient.selectTrack(selected.id(), selected.ip(), session, action.kind(),
+                            action.revision(), action.index(), guard);
                 Diagnostics.event("RELAY_PLAYBACK", verb + "_OK", Diagnostics.now() - started);
             } catch (Exception error) {
                 Diagnostics.failure("RELAY_PLAYBACK", error, started);
-                if (error instanceof javax.net.ssl.SSLHandshakeException) errorText = getString(R.string.ui_tls_changed_re_pair_relay);
+                if (error instanceof TrackWire.Unsupported) errorText = getString(R.string.tracks_update);
+                else if (error instanceof TrackWire.Stale) errorText = getString(R.string.tracks_changed);
+                else if (error instanceof RelayPlaybackClient.TooManyTracks) errorText = getString(R.string.tracks_limit);
+                else if (error instanceof javax.net.ssl.SSLHandshakeException) errorText = getString(R.string.ui_tls_changed_re_pair_relay);
                 else if (error instanceof java.net.ConnectException) errorText = getString(R.string.ui_start_playback_tap_refresh);
                 else if (error instanceof java.io.IOException && error.getMessage() != null &&
                         error.getMessage().startsWith("Relay: ")) errorText = UiText.failure(this, error);
                 else errorText = getString(R.string.ui_relay_unreachable_refresh);
             }
             PlaybackWire.Snapshot snapshot = result;
+            TrackWire.Page choices = menu;
             String error = errorText;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -627,7 +728,10 @@ public final class MainActivity extends Activity {
                 }
                 relayInFlight = false;
                 relayNotice = error == null ? "" : error;
-                if (snapshot != null) {
+                if (choices != null) {
+                    showTrackPicker(session, action.kind(), choices);
+                } else if (snapshot != null) {
+                    if (action != null) relayNotice = getString(R.string.tracks_accepted);
                     relaySnapshot = snapshot;
                     relayReceivedAt = SystemClock.elapsedRealtime();
                     ongoingSnapshot = snapshot;
@@ -636,6 +740,9 @@ public final class MainActivity extends Activity {
                     refreshOngoing(false);
                     idleHandler.removeCallbacks(relayTick);
                     idleHandler.post(relayTick);
+                    scheduleRelayPoll(RELAY_POLL_MS);
+                } else if (action != null) {
+                    // Older TVs reject the extension. Keep their existing playback controls usable.
                     scheduleRelayPoll(RELAY_POLL_MS);
                 } else {
                     relaySnapshot = null;

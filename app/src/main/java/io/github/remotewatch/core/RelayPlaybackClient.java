@@ -8,6 +8,7 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import io.github.remotewatch.firetv.WifiSession;
 import relay.remote.PlaybackWire;
+import relay.remote.TrackWire;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -37,6 +38,40 @@ public final class RelayPlaybackClient {
     }
 
     public boolean paired(String id) { return prefs.contains(id); }
+    public static final class TooManyTracks extends IOException {}
+
+    public TrackWire.Page tracks(String id, String ip, String session, TrackWire.Kind kind,
+                                 CommandGuard guard) throws Exception {
+        String[] auth = load(id);
+        String revision = "-";
+        int total = -1;
+        java.util.List<TrackWire.Row> rows = new java.util.ArrayList<>();
+        do {
+            int offset = rows.size();
+            String query = TrackWire.request(auth[1], session, kind, revision, offset, false);
+            String reply = exchange(ip, auth[0], query, guard);
+            if (PlaybackWire.error("LIMIT").equals(reply)) throw new TooManyTracks();
+            TrackWire.Page page = TrackWire.parse(reply,
+                    session, kind, revision, offset);
+            if (total >= 0 && total != page.total()) throw new TrackWire.Stale();
+            total = page.total();
+            revision = page.revision();
+            rows.addAll(page.rows());
+        } while (rows.size() < total);
+        return new TrackWire.Page(revision, total, rows);
+    }
+
+    public PlaybackWire.Snapshot selectTrack(String id, String ip, String session, TrackWire.Kind kind,
+                                             String revision, int index, CommandGuard guard) throws Exception {
+        String[] auth = load(id);
+        String query = TrackWire.request(auth[1], session, kind, revision, index, true);
+        String reply = exchange(ip, auth[0], query, guard);
+        TrackWire.checkError(PlaybackWire.fields(reply));
+        PlaybackWire.Snapshot result = PlaybackWire.snapshot(reply);
+        if (!result.session.equals(session)) throw new TrackWire.Stale();
+        return result;
+    }
+
     public void forget(String id) { prefs.edit().remove(id).apply(); }
 
     /** Records use the device ID as authenticated data. Re-encrypt on ID change. */

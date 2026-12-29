@@ -21,8 +21,8 @@ android {
         applicationId 'io.github.remotewatch'
         minSdk 28
         targetSdk 35
-        versionCode 34
-        versionName '0.1.16'
+        versionCode 35
+        versionName '0.1.17'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

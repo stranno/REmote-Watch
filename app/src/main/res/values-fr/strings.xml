@@ -211,4 +211,18 @@
     <string name="accent_white">Blanc</string>
     <string name="edit_favorite">Modifier le favori</string>
     <string name="favorite_conflict">Échec de sauvegarde. Vérifiez les doublons.</string>
+    <string name="tracks_audio">Audio</string>
+    <string name="tracks_text">Sous-titres</string>
+    <string name="tracks_off">Sans sous-titres</string>
+    <string name="tracks_und">Langue inconnue</string>
+    <string name="tracks_forced">Forcés</string>
+    <string name="tracks_comment">Commentaires</string>
+    <string name="tracks_description">Audiodescription</string>
+    <string name="tracks_cc">Malentendants</string>
+    <string name="tracks_channels">%1$d canaux</string>
+    <string name="tracks_empty">Aucune piste compatible</string>
+    <string name="tracks_update">Réessayez ou installez Relay 0.1.27+</string>
+    <string name="tracks_changed">Pistes modifiées. Actualisez.</string>
+    <string name="tracks_accepted">Choix envoyé</string>
+    <string name="tracks_limit">Plus de 120 pistes. Choisissez sur la TV.</string>
 </resources>
