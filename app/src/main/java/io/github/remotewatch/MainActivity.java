@@ -97,6 +97,8 @@ public final class MainActivity extends Activity {
     private HidReports.Mode hidMode = HidReports.Mode.STANDARD;
     private static final int BT_CONNECT = 21, BT_ADVERTISE = 22, BT_VISIBLE_RESULT = 23, BT_SCAN = 24, BT_BLE = 25, BT_TV_SCAN = 26;
     private BleTvScan tvScan;
+    private static final int BT_DIRECT = 27;
+    private DirectLeTest directLeTest;
     private BluetoothHostDiscovery hostDiscovery;
     private static final int BT_AUDIO_TRIAL = 29;
     private static final int BT_VISIBLE_SECONDS = 120;
@@ -226,6 +228,7 @@ public final class MainActivity extends Activity {
         fullButton("Add device", this::addDevice);
         fullButton("Bluetooth HID (experimental)", this::enterHid);
         fullButton("Bluetooth LE (experimental)", this::enterBle);
+        fullButton("Direct LE test", this::testDirectLe);
         fullButton("Audio-first test", this::openAudioTrial);
         fullButton("DBG", this::showDebug);
     }
@@ -254,8 +257,9 @@ public final class MainActivity extends Activity {
         });
         fullButton("Experimental Bluetooth", () -> new AlertDialog.Builder(this)
                 .setTitle("Experimental")
-                .setItems(new String[]{"Classic HID", "BLE HID", "Audio-first test"}, (d, i) -> {
-                    if (i == 0) enterHid(); else if (i == 1) enterBle(); else openAudioTrial();
+                .setItems(new String[]{"Classic HID", "BLE HID", "Audio-first test", "Direct LE test"}, (d, i) -> {
+                    if (i == 0) enterHid(); else if (i == 1) enterBle();
+                    else if (i == 2) openAudioTrial(); else testDirectLe();
                 }).setNegativeButton("Cancel", null).show());
         fullButton("DBG", this::showDebug);
     }
@@ -546,6 +550,16 @@ public final class MainActivity extends Activity {
             activate(device);
             checkConnection();
         } else showSetup();
+    }
+
+    private void testDirectLe() {
+        if (!activityStarted || busy || ble != null || hid != null) return;
+        if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, BT_DIRECT);
+            return;
+        }
+        directLeTest = new DirectLeTest(this);
+        directLeTest.show();
     }
 
     private void enterBle() {
@@ -974,7 +988,10 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == BT_BLE) {
+        if (requestCode == BT_DIRECT) {
+            if (hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) testDirectLe();
+            else setStatus("Bluetooth permission denied");
+        } else if (requestCode == BT_BLE) {
             if (hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
                     && hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)) enterBle();
             else setStatus("Bluetooth LE permission denied.");
@@ -1293,6 +1310,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         activityStarted = false;
+        if (directLeTest != null) {
+            directLeTest.close();
+            directLeTest = null;
+        }
         cancelGooglePair("Pairing cancelled · reopen and retry.");
         wifi.stop();
         closeGoogleRemote();

@@ -39,3 +39,21 @@ to the TV probe. Android chooses the transport with createBond() on API 36,
 so dual-mode devices can still pair for audio. An accepted bond alone does
 not prove HID discovery or subscription. No changes to Wi-Fi or the stored
 approval, encryption and notification requirements.
+
+## Direct LE test · 0.1.2.6-bt
+
+From setup or Experimental Bluetooth, select Direct LE test before entering
+BLE HID. Leave the TV on its launcher. Select your paired TV and verify its
+address, or enter its full public Bluetooth address (not the Wi-Fi address).
+This does not require the TV app. Keep the dialog open for up to 30 seconds.
+
+The watch checks for an existing GATT link, then requests a direct connection
+with TRANSPORT_LE. Android still needs a connectable advertisement from the
+TV. No scan list, HID advertising, service discovery or bond request is
+started by this test. Only this test's client is closed on exit.
+
+A connection confirms LE reachability in the current bond state. Android
+can share links, so it does not establish who initiated the radio link,
+whether a new TV will pair, or whether the TV will subscribe to HID.
+An existing link makes the result inconclusive. A timeout or nonzero status
+alone does not identify the cause. Keep existing bonds intact.
